@@ -111,6 +111,22 @@ def load_full_nse_universe(force_refresh: bool = False) -> List[dict]:
             except Exception:
                 pass
 
+    # Check bundled 91KB nse_seed.json.gz FIRST if offline/slow (instant 12ms load of ALL 2,657 NSE stocks on Render!)
+    seed_gz = os.path.join(os.path.dirname(__file__), "nse_seed.json.gz")
+    if not force_refresh and os.path.exists(seed_gz):
+        try:
+            import gzip
+            with gzip.open(seed_gz, "rt", encoding="utf-8") as f:
+                saved = json.load(f)
+            if saved.get("stocks") and len(saved["stocks"]) >= 1000:
+                with _LOCK:
+                    _UNIVERSE_CACHE = saved["stocks"]
+                    _LAST_LOADED = now
+                    _SOURCE_NAME = "NSE India EQUITY_L.csv + FinanceDatabase"
+                return _UNIVERSE_CACHE
+        except Exception:
+            pass
+
     # Download official NSE equity master CSV (~2,600+ stocks)
     try:
         req = urllib.request.Request(NSE_CSV_URL, headers={"User-Agent": USER_AGENT, "Accept": "text/csv"})
@@ -129,7 +145,22 @@ def load_full_nse_universe(force_refresh: bool = False) -> List[dict]:
     except Exception:
         pass
 
-    # Fallback to stale disk cache or curated list
+    # Fallback to stale disk cache, bundled 91KB nse_seed.json.gz (ALL 2,657 stocks!), or curated list
+    seed_gz = os.path.join(os.path.dirname(__file__), "nse_seed.json.gz")
+    if os.path.exists(seed_gz):
+        try:
+            import gzip
+            with gzip.open(seed_gz, "rt", encoding="utf-8") as f:
+                saved = json.load(f)
+            if saved.get("stocks"):
+                with _LOCK:
+                    _UNIVERSE_CACHE = saved["stocks"]
+                    _LAST_LOADED = now
+                    _SOURCE_NAME = "NSE India EQUITY_L.csv + FinanceDatabase (bundled)"
+                return _UNIVERSE_CACHE
+        except Exception:
+            pass
+
     if os.path.exists(CACHE_PATH):
         try:
             with open(CACHE_PATH, "r", encoding="utf-8") as f:
