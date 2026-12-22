@@ -1,0 +1,584 @@
+from __future__ import annotations
+
+import asyncio
+import os
+import time
+from datetime import datetime
+from typing import Dict, List, Optional
+
+from dotenv import load_dotenv
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from .india_data import IST, NSE_UNIVERSE, calculate_indian_charges, get_india_market_status, normalize_symbol
+from .market_service import fetch_chart_df, fetch_india_vix, fetch_indian_indices, fetch_quotes_batch, search_indian_stocks
+from .news_service import fetch_news
+from .portfolio_engine import (
+    analyze_full_portfolio,
+    compute_investment_comparison,
+    delete_holding,
+    execute_paper_trade,
+    get_account_state,
+    get_api_keys,
+    init_db,
+    replace_portfolio_from_upload,
+    reset_account,
+    save_settings,
+    upsert_holding_direct,
+)
+from .quant_engine import analyze_stock
+from .backtester_service import run_backtrader_comparison
+from .ml_engine import get_ml_summary, predict_ml_20d
+from .options_engine import (
+    OPTION_UNDERLYINGS,
+    close_option_position,
+    evaluate_custom_option,
+    execute_option_paper_order,
+    fetch_option_chain,
+    generate_option_picks,
+    get_options_portfolio,
+    init_options_db,
+    reset_options_account,
+    scan_top_option_picks,
+)
+from .screener_service import advise_stock, get_top_picks
+from .screenshot_service import analyze_uploaded_holdings, scan_portfolio_screenshot
+from .universe_service import load_full_nse_universe, query_nse_universe
+
+load_dotenv()
+
+app = FastAPI(title="BazaarSense — India Paper Trading & Portfolio Intelligence API", version="1.0.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.on_event("startup")
+def on_startup():
+    init_db()
+    init_options_db()
+    try:
+        load_full_nse_universe()
+    except Exception:
+        pass
+
+
+# --- Request Models ---
+
+class TradeRequest(BaseModel):
+    symbol: str
+    side: str = "BUY"
+    quantity: float
+    price: Optional[float] = None
+    product: str = "CNC"
+    stop_loss: Optional[float] = None
+    target_price: Optional[float] = None
+    strategy: str = "Combined Trend+S/R+RSI+SMA"
+    entry_reason: str = ""
+    plan_followed: bool = True
+    mistake_tag: str = ""
+    key_learning: str = ""
+
+
+class ImportHoldingRequest(BaseModel):
+    symbol: str
+    quantity: float
+    avg_price: float
+    stop_loss: Optional[float] = None
+    target_price: Optional[float] = None
+    strategy: str = "Manual Import"
+
+
+class ResetRequest(BaseModel):
+    initial_capital: float = 100000.0
+    load_demo: bool = True
+
+
+class SettingsRequest(BaseModel):
+    newsapi: Optional[str] = None
+    gnews: Optional[str] = None
+    finnhub: Optional[str] = None
+    include_charges: Optional[bool] = None
+
+
+class AnalyzeHoldingsRequest(BaseModel):
+    holdings: List[Dict]
+
+
+class SetActivePortfolioRequest(BaseModel):
+    holdings: List[Dict]
+    source_name: str = "Uploaded Portfolio"
+    source_type: str = "csv"
+
+
+class OptionOrderRequest(BaseModel):
+    legs: List[Dict]
+    strategy_tag: str = "Manual Option Trade"
+
+
+class OptionResetRequest(BaseModel):
+    initial_margin: float = 200000.0
+
+
+class OptionEvaluateRequest(BaseModel):
+    symbol: str
+    strike: float
+    opt_type: str = "CE"
+    action: str = "BUY"
+    lots: int = 1
+    expiry: Optional[str] = None
+    entry_price: Optional[float] = None
+
+
+# --- Endpoints ---
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok", "market": get_india_market_status()}
+
+
+@app.get("/api/market/overview")
+def market_overview():
+    indices = fetch_indian_indices()
+    status = get_india_market_status()
+    ref_syms = ["TCS.NS", "INFY.NS", "ICICIBANK.NS", "NESTLEIND.NS", "RELIANCE.NS", "HDFCBANK.NS", "SBIN.NS", "ITC.NS"]
+    qmap = fetch_quotes_batch(ref_syms)
+    movers = [qmap[s] for s in ref_syms if s in qmap]
+    uni_count = len(load_full_nse_universe())
+    return {
+        "status": status,
+        "indices": indices,
+        "watchlist": movers,
+        "universeCount": uni_count,
+    }
+
+
+@app.get("/api/stocks/universe")
+def stocks_universe(
+    q: str = Query("", description="Search across all 2,600+ NSE listed stocks"),
+    series: str = Query("EQ", description="EQ, BE, ALL"),
+    sector: str = Query("ALL"),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    refresh: bool = False,
+):
+    return query_nse_universe(q=q, series=series, sector=sector, limit=limit, offset=offset, refresh=refresh)
+
+
+@app.get("/api/picks/top5")
+def picks_top5(top_n: int = Query(5, ge=3, le=10), refresh: bool = False):
+    try:
+        api_keys = get_api_keys()
+        return get_top_picks(top_n=top_n, refresh=refresh, api_keys=api_keys)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.get("/api/advisor/check/{symbol}")
+def advisor_check(
+    symbol: str,
+    capital: float = Query(100000.0, gt=0),
+    risk_pct: float = Query(1.5, ge=0.5, le=5.0),
+):
+    try:
+        api_keys = get_api_keys()
+        return advise_stock(symbol=symbol, capital=capital, risk_pct=risk_pct, api_keys=api_keys)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/screenshot/scan")
+async def screenshot_scan(file: UploadFile = File(...)):
+    try:
+        content = await file.read()
+        if not content:
+            raise HTTPException(status_code=400, detail="Empty file uploaded")
+        fname = file.filename or "screenshot.png"
+        result = scan_portfolio_screenshot(content, filename=fname)
+        # Automatically make the most recently uploaded CSV / Excel the DEFAULT active portfolio!
+        if result.get("fileType") in {"csv", "excel"} and result.get("detected"):
+            saved = replace_portfolio_from_upload(
+                holdings=result["detected"],
+                source_name=fname,
+                source_type=result["fileType"],
+            )
+            result["setAsDefaultPortfolio"] = True
+            result["activeSource"] = saved["activeSource"]
+        else:
+            result["setAsDefaultPortfolio"] = False
+        return result
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/portfolio/set-active")
+def set_active_portfolio(req: SetActivePortfolioRequest):
+    try:
+        return replace_portfolio_from_upload(
+            holdings=req.holdings,
+            source_name=req.source_name,
+            source_type=req.source_type,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/screenshot/analyze-holdings")
+def screenshot_analyze(req: AnalyzeHoldingsRequest):
+    try:
+        api_keys = get_api_keys()
+        return analyze_uploaded_holdings(req.holdings, api_keys=api_keys)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.get("/api/backtest/backtrader/{symbol}")
+def backtrader_endpoint(symbol: str, range: str = Query("2y"), cash: float = Query(100000.0, gt=0)):
+    try:
+        return run_backtrader_comparison(symbol=symbol, range_str=range, cash=cash)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/ml/summary")
+def ml_summary():
+    try:
+        return get_ml_summary()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.get("/api/ml/predict/{symbol}")
+def ml_predict(symbol: str):
+    try:
+        return predict_ml_20d(symbol)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/system/engines")
+def system_engines():
+    return {
+        "engines": [
+            {"name": "NSE Official EQUITY_L.csv + FinanceDatabase", "role": "2,657 NSE stocks enriched with sector/industry/market cap metadata", "status": "active"},
+            {"name": "Backtrader 1.9.78", "role": "Event-driven historical backtester with Indian delivery charges", "status": "active"},
+            {"name": "ta (Pure-Python Technical Analysis)", "role": "Indicator library powering RSI, MACD, ADX, BB & ATR verification", "status": "active"},
+            {"name": "Apple Vision Neural OCR", "role": "Local offline portfolio screenshot scanner (Groww/Zerodha/Upstox/Angel One)", "status": "active"},
+            {"name": "TradingView Lightweight Charts v5", "role": "Interactive candlesticks, S/R, SMA/EMA/BB & pattern markers", "status": "active"},
+            {"name": "Live Indian News RSS + Sentiment", "role": "Economic Times, Moneycontrol & Google News India (zero-key)", "status": "active"},
+        ],
+        "skipped": [
+            "OpenBB Platform (heavy Python 3.10+ dependency tree)",
+            "Ghostfolio (separate NestJS + Postgres + Redis Docker stack)",
+            "VectorBT / Zipline-Reloaded / NautilusTrader (heavy C++/Numba/Rust builds not needed here)",
+        ],
+    }
+
+
+@app.get("/api/market/search")
+def market_search(q: str = Query("", description="Search Indian NSE/BSE stock")):
+    return {"results": search_indian_stocks(q)}
+
+
+@app.get("/api/market/charges")
+def market_charges(price: float, quantity: float, side: str = "BUY", product: str = "CNC"):
+    return calculate_indian_charges(price, quantity, side, product, True)
+
+
+@app.get("/api/stock/{symbol}/analysis")
+def stock_analysis(symbol: str, range: str = Query("2y", description="1y, 2y, 5y"), interval: str = Query("1d")):
+    try:
+        sym = normalize_symbol(symbol)
+        df, meta = fetch_chart_df(sym, range_str=range, interval=interval)
+        api_keys = get_api_keys()
+        news = fetch_news(symbol=sym, api_keys=api_keys)
+        india_vix = fetch_india_vix()
+        result = analyze_stock(sym, df, meta, news, india_vix)
+        result["news"] = news
+        return result
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/news")
+def news_endpoint(symbol: Optional[str] = None, q: Optional[str] = None, refresh: bool = False):
+    api_keys = get_api_keys()
+    return fetch_news(symbol=symbol, query=q, api_keys=api_keys, force_refresh=refresh)
+
+
+@app.get("/api/portfolio/analysis")
+def portfolio_analysis(horizon: int = Query(30, ge=15, le=90)):
+    try:
+        return analyze_full_portfolio(horizon_days=horizon)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/portfolio/trade")
+def post_trade(req: TradeRequest):
+    try:
+        return execute_paper_trade(
+            symbol=req.symbol,
+            side=req.side,
+            quantity=req.quantity,
+            price=req.price,
+            product=req.product,
+            stop_loss=req.stop_loss,
+            target_price=req.target_price,
+            strategy=req.strategy,
+            entry_reason=req.entry_reason,
+            plan_followed=req.plan_followed,
+            mistake_tag=req.mistake_tag,
+            key_learning=req.key_learning,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/portfolio/import")
+def import_holding(req: ImportHoldingRequest):
+    try:
+        return upsert_holding_direct(
+            symbol=req.symbol,
+            quantity=req.quantity,
+            avg_price=req.avg_price,
+            stop_loss=req.stop_loss,
+            target_price=req.target_price,
+            strategy=req.strategy,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/portfolio/holding/{symbol}")
+def remove_holding(symbol: str):
+    return delete_holding(symbol)
+
+
+@app.post("/api/portfolio/reset")
+def post_reset(req: ResetRequest):
+    return reset_account(initial_capital=req.initial_capital, load_demo=req.load_demo)
+
+
+@app.get("/api/comparison")
+def comparison(amount: float = Query(100000.0, gt=0), symbols: Optional[str] = None):
+    sym_list = [s.strip() for s in symbols.split(",") if s.strip()] if symbols else None
+    return compute_investment_comparison(amount=amount, symbols=sym_list)
+
+
+@app.get("/api/settings")
+def get_settings():
+    keys = get_api_keys()
+    state = get_account_state()
+    return {
+        "hasNewsApi": bool(keys.get("newsapi") or os.getenv("NEWSAPI_KEY")),
+        "hasGNews": bool(keys.get("gnews") or os.getenv("GNEWS_KEY")),
+        "hasFinnhub": bool(keys.get("finnhub") or os.getenv("FINNHUB_KEY")),
+        "includeCharges": bool(state["account"]["include_charges"]),
+    }
+
+
+@app.post("/api/settings")
+def post_settings(req: SettingsRequest):
+    updates = {}
+    if req.newsapi is not None:
+        updates["newsapi"] = req.newsapi
+    if req.gnews is not None:
+        updates["gnews"] = req.gnews
+    if req.finnhub is not None:
+        updates["finnhub"] = req.finnhub
+    save_settings(updates, include_charges=req.include_charges)
+    return get_settings()
+
+
+# --- Separate India NSE F&O Options Trading Endpoints ---
+
+@app.get("/api/options/underlyings")
+def options_underlyings():
+    return {"underlyings": OPTION_UNDERLYINGS}
+
+
+@app.get("/api/options/expiries/{symbol}")
+def options_expiries(symbol: str):
+    """Returns live available NSE expiry dates + lot size + strike step for any F&O underlying."""
+    from .options_engine import _get_nse_opener, get_underlying_info
+    import json, urllib.parse
+    info = get_underlying_info(symbol)
+    try:
+        op = _get_nse_opener()
+        url = f"https://www.nseindia.com/api/option-chain-contract-info?symbol={urllib.parse.quote(info['symbol'])}"
+        d = json.loads(op.open(url, timeout=6).read().decode("utf-8"))
+        exps = d.get("expiryDates") or []
+        return {"symbol": info["symbol"], "lotSize": info["lotSize"], "step": info["step"], "expiries": exps[:8]}
+    except Exception:
+        # Fallback to current chain's expiry list
+        try:
+            oc = fetch_option_chain(info["symbol"])
+            return {"symbol": info["symbol"], "lotSize": info["lotSize"], "step": info["step"], "expiries": oc.get("expiries", [])}
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/options/picks")
+def options_picks():
+    try:
+        return scan_top_option_picks()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.get("/api/options/chain/{symbol}")
+def options_chain(symbol: str, expiry: Optional[str] = None, refresh: bool = False):
+    try:
+        return generate_option_picks(symbol=symbol, expiry=expiry) if not refresh else (fetch_option_chain(symbol, expiry, True) and generate_option_picks(symbol, expiry))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/options/portfolio")
+def options_portfolio():
+    try:
+        return get_options_portfolio()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/options/trade")
+def options_trade(req: OptionOrderRequest):
+    try:
+        return execute_option_paper_order(req.legs, strategy_tag=req.strategy_tag)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/options/close/{pos_id}")
+def options_close(pos_id: int):
+    try:
+        return close_option_position(pos_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/options/evaluate")
+def options_evaluate(req: OptionEvaluateRequest):
+    try:
+        return evaluate_custom_option(
+            symbol=req.symbol,
+            strike=req.strike,
+            opt_type=req.opt_type,
+            action=req.action,
+            lots=req.lots,
+            expiry=req.expiry,
+            entry_price=req.entry_price,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/options/reset")
+def options_reset(req: OptionResetRequest):
+    return reset_options_account(initial_margin=req.initial_margin)
+
+
+# --- Live WebSocket Stream (supports 100ms UI ticks backed by safe upstream NSE/Yahoo refresh) ---
+_LIVE_STATE: Dict = {"seq": 0, "indices": [], "market": None, "lastUpstreamTs": 0.0, "upstreamIntervalSec": 5.0}
+_POLLER_STARTED = False
+
+
+async def _upstream_market_poller():
+    """Safely syncs real NSE/Yahoo indices every 5s when market is open (30s when closed) to avoid 429 rate limits."""
+    while True:
+        try:
+            status = get_india_market_status()
+            indices = await asyncio.to_thread(fetch_indian_indices)
+            _LIVE_STATE["indices"] = indices
+            _LIVE_STATE["market"] = status
+            _LIVE_STATE["seq"] += 1
+            _LIVE_STATE["lastUpstreamTs"] = time.time()
+            interval = 5.0 if status.get("is_open") else 30.0
+            _LIVE_STATE["upstreamIntervalSec"] = interval
+        except Exception:
+            interval = 10.0
+        await asyncio.sleep(interval)
+
+
+@app.on_event("startup")
+async def start_live_poller():
+    global _POLLER_STARTED
+    if not _POLLER_STARTED:
+        _POLLER_STARTED = True
+        asyncio.create_task(_upstream_market_poller())
+
+
+@app.get("/api/market/live-snapshot")
+def live_snapshot():
+    now_ist = datetime.now(IST)
+    return {
+        "seq": _LIVE_STATE["seq"],
+        "serverTimeIst": now_ist.strftime("%H:%M:%S.") + f"{int(now_ist.microsecond / 100000)} IST",
+        "market": _LIVE_STATE["market"] or get_india_market_status(),
+        "indices": _LIVE_STATE["indices"],
+        "upstreamIntervalSec": _LIVE_STATE["upstreamIntervalSec"],
+    }
+
+
+@app.websocket("/api/ws/live")
+async def ws_live(websocket: WebSocket, interval_ms: int = 100):
+    await websocket.accept()
+    sleep_sec = max(0.1, min(10.0, float(interval_ms) / 1000.0))
+    try:
+        while True:
+            now_ist = datetime.now(IST)
+            payload = {
+                "seq": _LIVE_STATE["seq"],
+                "serverTimeIst": now_ist.strftime("%H:%M:%S.") + f"{int(now_ist.microsecond / 100000)} IST",
+                "market": _LIVE_STATE["market"] or get_india_market_status(),
+                "indices": _LIVE_STATE["indices"],
+                "intervalMs": int(sleep_sec * 1000),
+                "upstreamIntervalSec": _LIVE_STATE["upstreamIntervalSec"],
+            }
+            await websocket.send_json(payload)
+            await asyncio.sleep(sleep_sec)
+    except WebSocketDisconnect:
+        return
+    except Exception:
+        return
+
+
+# --- Serve compiled React frontend (single-origin for cross-device & tunnel sharing) ---
+_FRONTEND_DIST = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "frontend", "dist"))
+if os.path.isdir(_FRONTEND_DIST):
+    _ASSETS_DIR = os.path.join(_FRONTEND_DIST, "assets")
+    if os.path.isdir(_ASSETS_DIR):
+        app.mount("/assets", StaticFiles(directory=_ASSETS_DIR), name="assets")
+
+    @app.get("/{full_path:path}")
+    def serve_spa(full_path: str):
+        if full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="API endpoint not found")
+        candidate = os.path.join(_FRONTEND_DIST, full_path)
+        if full_path and os.path.isfile(candidate):
+            return FileResponse(candidate)
+        return FileResponse(os.path.join(_FRONTEND_DIST, "index.html"))

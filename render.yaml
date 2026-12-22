@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: bazaarsense-india
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /api/health
+    envVars:
+      - key: PORT
+        value: "8000"
+      - key: PYTHONUNBUFFERED
+        value: "1"

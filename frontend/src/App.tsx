@@ -1,0 +1,372 @@
+import React, { useEffect, useState } from 'react';
+import {
+  BarChart3,
+  Camera,
+  CandlestickChart,
+  Compass,
+  HelpCircle,
+  Layers,
+  Loader2,
+  Newspaper,
+  RefreshCw,
+  Scale,
+  Sparkles,
+  Wallet,
+} from 'lucide-react';
+import { api } from './api';
+import type { IndexQuote, MarketStatus, PortfolioAnalysis } from './types';
+import { formatPct, toneClass } from './utils/format';
+import { ScreenshotTab } from './components/ScreenshotTab';
+import { TopPicksTab } from './components/TopPicksTab';
+import { AdvisorTab } from './components/AdvisorTab';
+import { OptionsTab } from './components/OptionsTab';
+import { PortfolioTab } from './components/PortfolioTab';
+import { StockLabTab } from './components/StockLabTab';
+import { TradeJournalTab } from './components/TradeJournalTab';
+import { NewsTab } from './components/NewsTab';
+import { ComparisonTab } from './components/ComparisonTab';
+
+type MainTab = 'scan' | 'picks' | 'ask' | 'options' | 'more';
+type MoreSubTab = 'portfolio' | 'lab' | 'trade' | 'news' | 'comparison';
+
+export function App() {
+  const [tab, setTab] = useState<MainTab>('scan');
+  const [subTab, setSubTab] = useState<MoreSubTab>('portfolio');
+  const [indices, setIndices] = useState<IndexQuote[]>([]);
+  const [marketStatus, setMarketStatus] = useState<MarketStatus | null>(null);
+  const [universeCount, setUniverseCount] = useState<number>(2657);
+  const [portfolio, setPortfolio] = useState<PortfolioAnalysis | null>(null);
+  const [horizon, setHorizon] = useState(30);
+  const [selectedStock, setSelectedStock] = useState('RELIANCE.NS');
+  const [advisorStock, setAdvisorStock] = useState('ICICIBANK.NS');
+  const [tradePrefill, setTradePrefill] = useState<{ symbol: string; price: number; sl: number; target: number } | null>(null);
+  const [loadingPortfolio, setLoadingPortfolio] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [tickMs, setTickMs] = useState<number>(100);
+  const [liveTime, setLiveTime] = useState<string>('');
+  const [wsConnected, setWsConnected] = useState<boolean>(false);
+  const lastSeqRef = React.useRef<number>(0);
+
+  const loadHeader = async () => {
+    setRefreshing(true);
+    try {
+      const ov = await api.marketOverview();
+      setIndices(ov.indices);
+      setMarketStatus(ov.status);
+      if (ov.universeCount) setUniverseCount(ov.universeCount);
+    } catch (e) {
+      console.error('Failed to load market overview', e);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const loadPortfolio = async (h = horizon) => {
+    setLoadingPortfolio(true);
+    try {
+      const pf = await api.portfolioAnalysis(h);
+      setPortfolio(pf);
+    } catch (e) {
+      console.error('Failed to load portfolio', e);
+    } finally {
+      setLoadingPortfolio(false);
+    }
+  };
+
+  useEffect(() => {
+    loadHeader();
+    loadPortfolio(horizon);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Live WebSocket auto-refresh stream (100ms / 1s / 5s / Off)
+  useEffect(() => {
+    if (tickMs <= 0) {
+      setWsConnected(false);
+      return;
+    }
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = `${proto}//${window.location.host}/api/ws/live?interval_ms=${tickMs}`;
+    let ws: WebSocket | null = null;
+    let closedByEffect = false;
+
+    const connect = () => {
+      try {
+        ws = new WebSocket(wsUrl);
+        ws.onopen = () => setWsConnected(true);
+        ws.onclose = () => {
+          setWsConnected(false);
+          if (!closedByEffect) setTimeout(connect, 2500);
+        };
+        ws.onerror = () => setWsConnected(false);
+        ws.onmessage = (evt) => {
+          try {
+            const msg = JSON.parse(evt.data);
+            if (msg.serverTimeIst) setLiveTime(msg.serverTimeIst);
+            if (Array.isArray(msg.indices) && msg.indices.length > 0) {
+              setIndices(msg.indices);
+            }
+            if (msg.market) setMarketStatus(msg.market);
+            // Trigger clean portfolio refresh whenever upstream real NSE/Yahoo data advances
+            if (typeof msg.seq === 'number' && msg.seq > lastSeqRef.current) {
+              const first = lastSeqRef.current === 0;
+              lastSeqRef.current = msg.seq;
+              if (!first && msg.market?.is_open) {
+                loadPortfolio(horizon);
+              }
+            }
+          } catch {
+            // ignore malformed frame
+          }
+        };
+      } catch {
+        setWsConnected(false);
+      }
+    };
+    connect();
+
+    return () => {
+      closedByEffect = true;
+      ws?.close();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tickMs]);
+
+  const handleHorizonChange = (h: number) => {
+    setHorizon(h);
+    loadPortfolio(h);
+  };
+
+  const openChart = (sym: string) => {
+    setSelectedStock(sym);
+    setTab('more');
+    setSubTab('lab');
+  };
+
+  const openAdvisor = (sym: string) => {
+    setAdvisorStock(sym);
+    setTab('ask');
+  };
+
+  const openTrade = (sym: string, price: number, sl: number, target: number) => {
+    setTradePrefill({ symbol: sym, price, sl, target });
+    setTab('more');
+    setSubTab('trade');
+  };
+
+  const mainNav: { id: MainTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+    { id: 'scan', label: 'Scan Screenshot', icon: Camera },
+    { id: 'picks', label: 'Top 5 Picks', icon: Sparkles },
+    { id: 'ask', label: 'Ask Any Stock', icon: HelpCircle },
+    { id: 'options', label: 'Options F&O', icon: Layers },
+    { id: 'more', label: 'Portfolio & More', icon: Compass },
+  ];
+
+  const subNav: { id: MoreSubTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+    { id: 'portfolio', label: 'Portfolio & Graphs', icon: Compass },
+    { id: 'lab', label: 'Chart Lab', icon: CandlestickChart },
+    { id: 'trade', label: 'Paper Trade', icon: Wallet },
+    { id: 'news', label: 'Live News', icon: Newspaper },
+    { id: 'comparison', label: '₹1L Comparison', icon: Scale },
+  ];
+
+  return (
+    <div className="min-h-screen bg-[#080d16] text-slate-100 flex flex-col">
+      {/* Clean Minimal Top Header */}
+      <header className="sticky top-0 z-40 bg-[#080d16]/92 backdrop-blur-md border-b border-slate-800/80">
+        <div className="max-w-[1360px] mx-auto px-4 lg:px-6 py-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-sky-500 to-emerald-400 flex items-center justify-center shadow-lg shadow-sky-500/20">
+                <BarChart3 className="w-5 h-5 text-slate-950" />
+              </div>
+              <div>
+                <h1 className="text-base font-extrabold tracking-tight text-white flex items-center gap-2">
+                  BazaarSense
+                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-orange-500/15 border border-orange-500/35 text-orange-300">
+                    INDIA · {universeCount.toLocaleString('en-IN')} NSE
+                  </span>
+                </h1>
+                <p className="text-[11px] text-slate-400 hidden sm:block">Simple Sell/Hold Scanner, Top 5 Picks &amp; Live Portfolio Analysis</p>
+              </div>
+            </div>
+
+            {/* Compact Live Indices Ribbon */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {indices.slice(0, 4).map((idx) => (
+                <div key={idx.symbol} className="bg-[#0e1626] border border-slate-800 rounded-xl px-2.5 py-1 flex items-center gap-1.5 text-[11px]">
+                  <span className="font-semibold text-slate-400">{idx.name.replace('NIFTY ', 'N')}</span>
+                  <span className="font-mono tabular-nums text-white font-semibold">
+                    {idx.price > 0 ? idx.price.toLocaleString('en-IN', { maximumFractionDigits: 0 }) : '—'}
+                  </span>
+                  <span className={`font-mono tabular-nums text-[10px] font-semibold ${toneClass(idx.changePct)}`}>
+                    {formatPct(idx.changePct, 1)}
+                  </span>
+                </div>
+              ))}
+              <div
+                className="inline-flex items-center gap-1.5 px-2 py-1 rounded-xl border border-slate-800 bg-slate-900/90 text-[10px]"
+                title="WebSocket streams real cached state at your chosen speed; upstream NSE/Yahoo quotes sync safely every 5s during market hours to avoid 429 bans."
+              >
+                <span className={`w-1.5 h-1.5 rounded-full ${wsConnected ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
+                <span className="font-mono text-slate-300 hidden sm:inline">{liveTime || (marketStatus?.state ?? 'LIVE')}</span>
+                <select
+                  value={tickMs}
+                  onChange={(e) => setTickMs(Number(e.target.value))}
+                  className="bg-transparent text-sky-300 font-bold focus:outline-none cursor-pointer"
+                >
+                  <option value={100} className="bg-slate-900">100ms</option>
+                  <option value={1000} className="bg-slate-900">1s</option>
+                  <option value={5000} className="bg-slate-900">5s</option>
+                  <option value={0} className="bg-slate-900">Off</option>
+                </select>
+              </div>
+              <button
+                onClick={() => {
+                  loadHeader();
+                  loadPortfolio(horizon);
+                }}
+                className="p-1.5 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-600 text-slate-300 cursor-pointer"
+                title="Refresh live data"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-sky-400' : ''}`} />
+              </button>
+            </div>
+          </div>
+
+          {/* Simplified 4-Tab Primary Navigation */}
+          <nav className="grid grid-cols-2 sm:flex items-center gap-1.5">
+            {mainNav.map((item) => {
+              const Icon = item.icon;
+              const active = tab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => setTab(item.id)}
+                  className={`inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer ${
+                    active
+                      ? 'bg-sky-500 text-slate-950 shadow-md shadow-sky-500/20'
+                      : 'bg-slate-900/70 text-slate-300 hover:text-white hover:bg-slate-800'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  {item.label}
+                  {item.id === 'more' && portfolio?.activeSource?.isCustom && (
+                    <span className={`ml-1 px-1.5 py-0.5 rounded-full text-[9px] font-bold ${
+                      active ? 'bg-slate-950/20 text-slate-950' : 'bg-emerald-500/20 text-emerald-300'
+                    }`}>
+                      {portfolio.activeSource.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="max-w-[1360px] w-full mx-auto px-4 lg:px-6 py-5 flex-1 space-y-4">
+        {tab === 'scan' && (
+          <ScreenshotTab
+            onSelectStockChart={openChart}
+            onAskAdvisor={openAdvisor}
+            onPortfolioUpdated={() => loadPortfolio(horizon)}
+            onOpenPortfolio={() => {
+              setTab('more');
+              setSubTab('portfolio');
+            }}
+          />
+        )}
+
+        {tab === 'picks' && (
+          <TopPicksTab
+            onSelectStockChart={openChart}
+            onAskAdvisor={openAdvisor}
+            onQuickTrade={openTrade}
+          />
+        )}
+
+        {tab === 'ask' && (
+          <AdvisorTab
+            initialSymbol={advisorStock}
+            onSelectStockChart={openChart}
+            onQuickTrade={openTrade}
+          />
+        )}
+
+        {tab === 'options' && <OptionsTab />}
+
+        {tab === 'more' && (
+          <div className="space-y-4">
+            {/* Clean Sub-Nav Pills */}
+            <div className="flex flex-wrap gap-1.5 bg-[#0e1626] border border-slate-800/90 rounded-2xl p-1.5 w-fit">
+              {subNav.map((s) => {
+                const Icon = s.icon;
+                const active = subTab === s.id;
+                return (
+                  <button
+                    key={s.id}
+                    onClick={() => setSubTab(s.id)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold cursor-pointer transition ${
+                      active ? 'bg-slate-100 text-slate-950' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    {s.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {subTab === 'portfolio' && (
+              loadingPortfolio && !portfolio ? (
+                <div className="h-[45vh] flex flex-col items-center justify-center gap-2 text-slate-400">
+                  <Loader2 className="w-7 h-7 animate-spin text-sky-400" />
+                  <p className="text-sm">Loading portfolio analytics, graphs &amp; Monte Carlo scenarios…</p>
+                </div>
+              ) : portfolio ? (
+                <PortfolioTab
+                  data={portfolio}
+                  horizon={horizon}
+                  onHorizonChange={handleHorizonChange}
+                  onSelectStock={openChart}
+                  onUploadNew={() => setTab('scan')}
+                  onResetDemo={async () => {
+                    await api.resetAccount(100000, true);
+                    loadPortfolio(horizon);
+                  }}
+                />
+              ) : null
+            )}
+
+            {subTab === 'lab' && (
+              <StockLabTab
+                symbol={selectedStock}
+                onSelectSymbol={setSelectedStock}
+                onQuickTrade={openTrade}
+              />
+            )}
+
+            {subTab === 'trade' && portfolio && (
+              <TradeJournalTab
+                data={portfolio}
+                prefill={tradePrefill}
+                onRefresh={() => loadPortfolio(horizon)}
+              />
+            )}
+
+            {subTab === 'news' && <NewsTab />}
+            {subTab === 'comparison' && <ComparisonTab />}
+          </div>
+        )}
+      </main>
+
+      <footer className="border-t border-slate-800/70 py-3 px-4 text-center text-[11px] text-slate-500">
+        BazaarSense India · Powered by NSE Official List + FinanceDatabase, Backtrader, ta, Apple Vision OCR &amp; TradingView Lightweight Charts · Research &amp; paper-trading only, not SEBI-registered advice.
+      </footer>
+    </div>
+  );
+}
+
+export default App;
