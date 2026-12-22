@@ -111,7 +111,7 @@ def train_or_load_ml_bundle(force: bool = False) -> dict:
     panel = pd.concat(rows, ignore_index=True).sort_values("time").reset_index(drop=True)
     dates = sorted(panel["time"].unique())
 
-    # Purged walk-forward out-of-sample evaluation (zero look-ahead bias!)
+    # Purged walk-forward out-of-sample evaluation (zero look-ahead bias, low-memory single-thread)
     oos_p, oos_y, oos_r, oos_b = [], [], [], []
     tr_end = int(len(dates) * 0.55)
     for st in range(tr_end, len(dates) - HORIZON_DAYS, 60):
@@ -122,8 +122,8 @@ def train_or_load_ml_bundle(force: bool = False) -> dict:
         if len(te) < 20:
             continue
         m1 = make_pipeline(StandardScaler(), LogisticRegression(C=0.03, max_iter=500)).fit(tr[FEATURE_COLS], tr["y"])
-        m2 = RandomForestClassifier(n_estimators=150, max_depth=5, min_samples_leaf=35, random_state=42, n_jobs=-1).fit(tr[FEATURE_COLS], tr["y"])
-        m3 = GradientBoostingClassifier(n_estimators=80, max_depth=3, learning_rate=0.03, subsample=0.75, random_state=42).fit(tr[FEATURE_COLS], tr["y"])
+        m2 = RandomForestClassifier(n_estimators=100, max_depth=5, min_samples_leaf=35, random_state=42, n_jobs=1).fit(tr[FEATURE_COLS], tr["y"])
+        m3 = GradientBoostingClassifier(n_estimators=70, max_depth=3, learning_rate=0.03, subsample=0.75, random_state=42).fit(tr[FEATURE_COLS], tr["y"])
         p = (m1.predict_proba(te[FEATURE_COLS])[:, 1] + m2.predict_proba(te[FEATURE_COLS])[:, 1] + m3.predict_proba(te[FEATURE_COLS])[:, 1]) / 3.0
         oos_p.extend(p.tolist())
         oos_y.extend(te["y"].tolist())
@@ -149,8 +149,8 @@ def train_or_load_ml_bundle(force: bool = False) -> dict:
     # Fit final ensemble on all available rows for live inference
     X_all, y_all = panel[FEATURE_COLS], panel["y"]
     lr = make_pipeline(StandardScaler(), LogisticRegression(C=0.03, max_iter=500)).fit(X_all, y_all)
-    rf = RandomForestClassifier(n_estimators=180, max_depth=5, min_samples_leaf=35, random_state=42, n_jobs=-1).fit(X_all, y_all)
-    gb = GradientBoostingClassifier(n_estimators=90, max_depth=3, learning_rate=0.03, subsample=0.75, random_state=42).fit(X_all, y_all)
+    rf = RandomForestClassifier(n_estimators=120, max_depth=5, min_samples_leaf=35, random_state=42, n_jobs=1).fit(X_all, y_all)
+    gb = GradientBoostingClassifier(n_estimators=80, max_depth=3, learning_rate=0.03, subsample=0.75, random_state=42).fit(X_all, y_all)
 
     importances = sorted(
         zip(FEATURE_COLS, rf.feature_importances_),

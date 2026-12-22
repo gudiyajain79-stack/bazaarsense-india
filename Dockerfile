@@ -28,7 +28,11 @@ RUN mkdir -p /app/backend/data
 
 ENV PORT=8000
 ENV PYTHONUNBUFFERED=1
+ENV ENABLE_FINANCEDATABASE=0
+ENV MALLOC_ARENA_MAX=2
+ENV OMP_NUM_THREADS=1
+ENV OPENBLAS_NUM_THREADS=1
 EXPOSE 8000
 
 WORKDIR /app/backend
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1"]

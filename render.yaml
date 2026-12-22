@@ -10,3 +10,11 @@ services:
         value: "8000"
       - key: PYTHONUNBUFFERED
         value: "1"
+      - key: ENABLE_FINANCEDATABASE
+        value: "0"
+      - key: MALLOC_ARENA_MAX
+        value: "2"
+      - key: OMP_NUM_THREADS
+        value: "1"
+      - key: OPENBLAS_NUM_THREADS
+        value: "1"

@@ -23,9 +23,12 @@ _SOURCE_NAME: str = "curated"
 
 
 def _load_financedatabase_india_meta() -> Dict[str, dict]:
-    """Enrich NSE stocks with JerBouma/FinanceDatabase sector, industry & market cap metadata."""
+    """Optional JerBouma/FinanceDatabase enrichment (disabled on <=512MB free cloud to prevent OOM!)."""
+    if os.getenv("ENABLE_FINANCEDATABASE", "1").lower() in {"0", "false", "no"}:
+        return {}
     meta: Dict[str, dict] = {}
     try:
+        import gc
         import financedatabase as fd
         eq = fd.Equities()
         df = eq.data
@@ -39,6 +42,8 @@ def _load_financedatabase_india_meta() -> Dict[str, dict]:
                 "industry": str(ind) if ind == ind and ind else "",
                 "marketCap": str(mcap) if mcap == mcap and mcap else "",
             }
+        del df, in_df, eq
+        gc.collect()
     except Exception:
         pass
     return meta

@@ -31,8 +31,7 @@ from .portfolio_engine import (
 )
 from .profile_ctx import CURRENT_PROFILE_ID, get_active_profile_id, sanitize_profile_id
 from .quant_engine import analyze_stock
-from .backtester_service import run_backtrader_comparison
-from .ml_engine import get_ml_summary, predict_ml_20d
+from .profile_ctx import CURRENT_PROFILE_ID, get_active_profile_id, sanitize_profile_id
 from .options_engine import (
     OPTION_UNDERLYINGS,
     close_option_position,
@@ -82,10 +81,6 @@ async def profile_and_embed_middleware(request: Request, call_next):
 def on_startup():
     init_db()
     init_options_db()
-    try:
-        load_full_nse_universe()
-    except Exception:
-        pass
 
 
 # --- Request Models ---
@@ -279,6 +274,7 @@ def screenshot_analyze(req: AnalyzeHoldingsRequest):
 @app.get("/api/backtest/backtrader/{symbol}")
 def backtrader_endpoint(symbol: str, range: str = Query("2y"), cash: float = Query(100000.0, gt=0)):
     try:
+        from .backtester_service import run_backtrader_comparison
         return run_backtrader_comparison(symbol=symbol, range_str=range, cash=cash)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -287,6 +283,7 @@ def backtrader_endpoint(symbol: str, range: str = Query("2y"), cash: float = Que
 @app.get("/api/ml/summary")
 def ml_summary():
     try:
+        from .ml_engine import get_ml_summary
         return get_ml_summary()
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
@@ -295,6 +292,7 @@ def ml_summary():
 @app.get("/api/ml/predict/{symbol}")
 def ml_predict(symbol: str):
     try:
+        from .ml_engine import predict_ml_20d
         return predict_ml_20d(symbol)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc))
