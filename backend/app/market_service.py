@@ -373,11 +373,24 @@ def fetch_quote(symbol: str, use_cache: bool = True) -> dict:
     return q
 
 
+_NSE_BLOCKED_UNTIL = 0.0
+_VIX_CACHE: Tuple[float, float] = (0.0, 14.0)
+
+
+def _nse_direct_allowed() -> bool:
+    if os.getenv("DISABLE_NSE_DIRECT", "").lower() in {"1", "true", "yes"} or os.getenv("RENDER"):
+        return False
+    return time.time() >= _NSE_BLOCKED_UNTIL
+
+
 def _fetch_nse_official_indices() -> Dict[str, dict]:
-    """Official NSE India live indices API (NIFTY 50, NIFTY BANK, INDIA VIX)."""
+    """Official NSE India live indices API with strict timeout + 10-min circuit breaker for cloud IPs."""
+    global _NSE_BLOCKED_UNTIL
+    if not _nse_direct_allowed():
+        return {}
     out: Dict[str, dict] = {}
     try:
-        data = _http_get_json("https://www.nseindia.com/api/allIndices", timeout=6)
+        data = _http_get_json("https://www.nseindia.com/api/allIndices", timeout=2.5)
         mapping = {
             "NIFTY 50": "^NSEI",
             "NIFTY BANK": "^NSEBANK",
@@ -395,7 +408,7 @@ def _fetch_nse_official_indices() -> Dict[str, dict]:
                     "source": "NSE India",
                 }
     except Exception:
-        pass
+        _NSE_BLOCKED_UNTIL = time.time() + 600.0
     return out
 
 
@@ -437,15 +450,25 @@ def fetch_indian_indices() -> List[dict]:
 
 
 def fetch_india_vix() -> float:
+    global _VIX_CACHE
+    now = time.time()
+    if (now - _VIX_CACHE[0]) < 90 and _VIX_CACHE[1] > 1:
+        return _VIX_CACHE[1]
     try:
-        nse = _fetch_nse_official_indices()
-        if "^INDIAVIX" in nse and nse["^INDIAVIX"]["price"] > 1:
-            return float(nse["^INDIAVIX"]["price"])
+        if _nse_direct_allowed():
+            nse = _fetch_nse_official_indices()
+            if "^INDIAVIX" in nse and nse["^INDIAVIX"]["price"] > 1:
+                v = float(nse["^INDIAVIX"]["price"])
+                _VIX_CACHE = (now, v)
+                return v
         q = fetch_quotes_batch(["^INDIAVIX"]).get("^INDIAVIX", {})
-        v = float(q.get("price") or 14.5)
-        return v if v > 1 else 14.5
+        v = float(q.get("price") or 14.0)
+        if v > 1:
+            _VIX_CACHE = (now, v)
+            return v
+        return 14.0
     except Exception:
-        return 14.5
+        return _VIX_CACHE[1] or 14.0
 
 
 def search_indian_stocks(query: str) -> List[dict]:

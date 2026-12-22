@@ -162,8 +162,17 @@ def calculate_fno_charges(premium: float, total_qty: int, side: str = "BUY") -> 
 # LIVE NSE INDIA v3 OPTION CHAIN FETCHER (with BSM fallback!)
 # ==============================================================================
 
+_NSE_OC_BLOCKED_UNTIL = 0.0
+
+
+def _nse_oc_allowed() -> bool:
+    if os.getenv("DISABLE_NSE_DIRECT", "").lower() in {"1", "true", "yes"} or os.getenv("RENDER"):
+        return False
+    return time.time() >= _NSE_OC_BLOCKED_UNTIL
+
+
 def _get_nse_opener():
-    global _COOKIE_OPENER, _COOKIE_TIME
+    global _COOKIE_OPENER, _COOKIE_TIME, _NSE_OC_BLOCKED_UNTIL
     now = time.time()
     if _COOKIE_OPENER is not None and (now - _COOKIE_TIME) < 240:
         return _COOKIE_OPENER
@@ -175,9 +184,9 @@ def _get_nse_opener():
         ("Referer", "https://www.nseindia.com/option-chain"),
     ]
     try:
-        op.open("https://www.nseindia.com/option-chain", timeout=6).read(400)
+        op.open("https://www.nseindia.com/option-chain", timeout=3).read(400)
     except Exception:
-        pass
+        _NSE_OC_BLOCKED_UNTIL = now + 600.0
     _COOKIE_OPENER = op
     _COOKIE_TIME = now
     return op
@@ -221,8 +230,20 @@ def _compute_synthetic_chain(info: Dict, expiry: Optional[str] = None) -> dict:
     hv20 = float(df["close"].pct_change().dropna().tail(20).std() * math.sqrt(252) * 100.0) if len(df) >= 22 else vix
     base_iv = max(11.0, min(65.0, (0.55 * vix + 0.45 * hv20) if info["type"] == "Indices" else max(hv20 * 1.12, vix * 1.55)))
 
-    exp_str = expiry or "Next Weekly"
-    dte = 7.0 if info["type"] == "Indices" else 18.0
+    # Fallback to realistic upcoming weekly/monthly NSE-style expiry dates when NSE direct is blocked on cloud
+    from datetime import timedelta
+    now_d = datetime.now(IST).date()
+    exp_list = []
+    cur = now_d
+    # Upcoming 4 Tuesdays (NSE weekly expiry)
+    for _ in range(30):
+        cur += timedelta(days=1)
+        if cur.weekday() == 1:  # Tuesday
+            exp_list.append(cur.strftime("%d-%b-%Y"))
+            if len(exp_list) >= 4:
+                break
+    exp_str = expiry if expiry else (exp_list[0] if exp_list else "Next Weekly")
+    dte = _days_to_expiry(exp_str) if expiry else max(2.0, float((datetime.strptime(exp_str, "%d-%b-%Y").date() - now_d).days))
     t_yr = dte / 365.0
     step = info["step"]
     atm = round(spot / step) * step
@@ -256,7 +277,7 @@ def _compute_synthetic_chain(info: Dict, expiry: Optional[str] = None) -> dict:
         "isLiveNse": False,
         "spotPrice": round(spot, 2),
         "expiry": exp_str,
-        "expiries": [exp_str],
+        "expiries": exp_list if exp_list else [exp_str],
         "dte": dte,
         "indiaVix": round(vix, 2),
         "hv20": round(hv20, 2),
@@ -310,10 +331,13 @@ def fetch_option_chain(symbol: str = "NIFTY", expiry: Optional[str] = None, forc
     except Exception:
         pass
 
+    global _NSE_OC_BLOCKED_UNTIL
     try:
+        if not _nse_oc_allowed():
+            raise RuntimeError("NSE direct skipped on cloud IP — using fast live-spot BSM model")
         op = _get_nse_opener()
         ci_url = f"https://www.nseindia.com/api/option-chain-contract-info?symbol={urllib.parse.quote(sym)}"
-        ci = json.loads(op.open(ci_url, timeout=7).read().decode("utf-8"))
+        ci = json.loads(op.open(ci_url, timeout=3).read().decode("utf-8"))
         expiries = ci.get("expiryDates") or []
         if not expiries:
             raise RuntimeError("No expiries returned")
@@ -324,7 +348,7 @@ def fetch_option_chain(symbol: str = "NIFTY", expiry: Optional[str] = None, forc
             selected_exp = expiries[1]
 
         oc_url = f"https://www.nseindia.com/api/option-chain-v3?type={info['type']}&symbol={urllib.parse.quote(sym)}&expiry={urllib.parse.quote(selected_exp)}"
-        raw = json.loads(op.open(oc_url, timeout=8).read().decode("utf-8"))
+        raw = json.loads(op.open(oc_url, timeout=3.5).read().decode("utf-8"))
         records = raw.get("records", {})
         data_rows = records.get("data", [])
         if not data_rows:

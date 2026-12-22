@@ -397,7 +397,7 @@ def fetch_news(
     with ThreadPoolExecutor(max_workers=6) as ex:
         futs = []
         for kind, url, name, lim in tasks:
-            futs.append(ex.submit(_fetch_rss, url, name, 7, lim))
+            futs.append(ex.submit(_fetch_rss, url, name, 3.5, lim))
         if newsapi_key:
             futs.append(ex.submit(_fetch_newsapi, search_q, newsapi_key))
         if gnews_key:
@@ -405,10 +405,16 @@ def fetch_news(
         if finnhub_key and not norm_sym:
             futs.append(ex.submit(_fetch_finnhub_india, finnhub_key))
 
-        for fut in as_completed(futs):
-            arts, st = fut.result()
-            all_articles.extend(arts)
-            statuses.append(st)
+        try:
+            for fut in as_completed(futs, timeout=5.0):
+                try:
+                    arts, st = fut.result(timeout=0.5)
+                    all_articles.extend(arts)
+                    statuses.append(st)
+                except Exception:
+                    pass
+        except Exception:
+            pass
 
     # Deduplicate by normalized title prefix
     seen_titles = set()

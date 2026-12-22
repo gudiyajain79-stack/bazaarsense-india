@@ -171,20 +171,29 @@ def profile_me():
     }
 
 
+_OV_CACHE: tuple = (0.0, None)
+
+
 @app.get("/api/market/overview")
 def market_overview():
+    global _OV_CACHE
+    now = time.time()
+    if _OV_CACHE[1] is not None and (now - _OV_CACHE[0]) < 30:
+        return _OV_CACHE[1]
     indices = fetch_indian_indices()
     status = get_india_market_status()
     ref_syms = ["TCS.NS", "INFY.NS", "ICICIBANK.NS", "NESTLEIND.NS", "RELIANCE.NS", "HDFCBANK.NS", "SBIN.NS", "ITC.NS"]
     qmap = fetch_quotes_batch(ref_syms)
     movers = [qmap[s] for s in ref_syms if s in qmap]
     uni_count = len(load_full_nse_universe())
-    return {
+    res = {
         "status": status,
         "indices": indices,
         "watchlist": movers,
         "universeCount": uni_count,
     }
+    _OV_CACHE = (now, res)
+    return res
 
 
 @app.get("/api/stocks/universe")
@@ -477,17 +486,18 @@ def options_underlyings():
 @app.get("/api/options/expiries/{symbol}")
 def options_expiries(symbol: str):
     """Returns live available NSE expiry dates + lot size + strike step for any F&O underlying."""
-    from .options_engine import _get_nse_opener, get_underlying_info
+    from .options_engine import _get_nse_opener, _nse_oc_allowed, get_underlying_info
     import json, urllib.parse
     info = get_underlying_info(symbol)
     try:
+        if not _nse_oc_allowed():
+            raise RuntimeError("Skip NSE direct on cloud IP")
         op = _get_nse_opener()
         url = f"https://www.nseindia.com/api/option-chain-contract-info?symbol={urllib.parse.quote(info['symbol'])}"
-        d = json.loads(op.open(url, timeout=6).read().decode("utf-8"))
+        d = json.loads(op.open(url, timeout=3).read().decode("utf-8"))
         exps = d.get("expiryDates") or []
         return {"symbol": info["symbol"], "lotSize": info["lotSize"], "step": info["step"], "expiries": exps[:8]}
     except Exception:
-        # Fallback to current chain's expiry list
         try:
             oc = fetch_option_chain(info["symbol"])
             return {"symbol": info["symbol"], "lotSize": info["lotSize"], "step": info["step"], "expiries": oc.get("expiries", [])}
