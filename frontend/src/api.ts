@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { getDeviceProfileId } from './utils/profile';
 import type {
   AdvisorResponse,
   BacktraderResponse,
@@ -17,6 +18,13 @@ import type {
 } from './types';
 
 const http = axios.create({ baseURL: '/api', timeout: 30000 });
+
+// Automatically attach this device's fixed Profile ID so every device gets its own isolated portfolio & uploads!
+http.interceptors.request.use((config) => {
+  config.headers = config.headers || {};
+  config.headers['X-Profile-Id'] = getDeviceProfileId();
+  return config;
+});
 
 export const api = {
   marketOverview: async () => {

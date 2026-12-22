@@ -11,9 +11,16 @@ import {
   RefreshCw,
   Scale,
   Sparkles,
+  User,
   Wallet,
 } from 'lucide-react';
 import { api } from './api';
+import {
+  getDeviceProfileId,
+  getDeviceProfileName,
+  setDeviceProfileId,
+  setDeviceProfileName,
+} from './utils/profile';
 import type { IndexQuote, MarketStatus, PortfolioAnalysis } from './types';
 import { formatPct, toneClass } from './utils/format';
 import { ScreenshotTab } from './components/ScreenshotTab';
@@ -45,6 +52,10 @@ export function App() {
   const [tickMs, setTickMs] = useState<number>(100);
   const [liveTime, setLiveTime] = useState<string>('');
   const [wsConnected, setWsConnected] = useState<boolean>(false);
+  const [profileId, setProfileId] = useState<string>(() => getDeviceProfileId());
+  const [profileName, setProfileName] = useState<string>(() => getDeviceProfileName());
+  const [showProfileMenu, setShowProfileMenu] = useState(false);
+  const [customProfileInput, setCustomProfileInput] = useState('');
   const lastSeqRef = React.useRef<number>(0);
 
   const loadHeader = async () => {
@@ -220,6 +231,68 @@ export function App() {
                   <option value={5000} className="bg-slate-900">5s</option>
                   <option value={0} className="bg-slate-900">Off</option>
                 </select>
+              </div>
+              <div className="relative">
+                <button
+                  onClick={() => setShowProfileMenu((v) => !v)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-indigo-500/35 bg-indigo-500/12 text-indigo-200 text-[10px] font-semibold cursor-pointer"
+                  title="Your fixed device profile — other devices automatically get their own separate portfolio"
+                >
+                  <User className="w-3 h-3" />
+                  <span className="max-w-[90px] truncate">{profileName}</span>
+                </button>
+                {showProfileMenu && (
+                  <div className="absolute right-0 top-full mt-2 w-72 bg-[#0f172a] border border-slate-700 rounded-2xl shadow-2xl p-3.5 z-50 space-y-2.5 text-xs">
+                    <div>
+                      <p className="font-bold text-white">Fixed Device Profile</p>
+                      <p className="text-[10px] text-slate-400 mt-0.5 leading-snug">
+                        This device keeps its own private portfolio &amp; F&amp;O account. Anyone opening this link on another device automatically gets their own separate profile!
+                      </p>
+                    </div>
+                    <div>
+                      <label className="text-[10px] text-slate-400 uppercase">Device Label</label>
+                      <input
+                        value={profileName}
+                        onChange={(e) => {
+                          setProfileName(e.target.value);
+                          setDeviceProfileName(e.target.value);
+                        }}
+                        className="mt-1 w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white"
+                      />
+                    </div>
+                    <div className="bg-slate-950/70 border border-slate-800 rounded-lg px-2.5 py-1.5 font-mono text-[10px] text-slate-300 flex items-center justify-between">
+                      <span className="truncate">ID: {profileId}</span>
+                      <button
+                        onClick={() => navigator.clipboard?.writeText(profileId)}
+                        className="text-sky-400 font-sans font-semibold ml-2 shrink-0 cursor-pointer"
+                      >
+                        Copy
+                      </button>
+                    </div>
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!customProfileInput.trim()) return;
+                        const next = setDeviceProfileId(customProfileInput.trim());
+                        setProfileId(next);
+                        setCustomProfileInput('');
+                        setShowProfileMenu(false);
+                        loadPortfolio(horizon);
+                      }}
+                      className="flex gap-1.5 pt-1 border-t border-slate-800"
+                    >
+                      <input
+                        value={customProfileInput}
+                        onChange={(e) => setCustomProfileInput(e.target.value)}
+                        placeholder="Switch / link Profile ID…"
+                        className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[10px] font-mono text-white"
+                      />
+                      <button type="submit" className="px-2.5 py-1 rounded-lg bg-sky-500 text-slate-950 font-bold text-[10px] cursor-pointer">
+                        Switch
+                      </button>
+                    </form>
+                  </div>
+                )}
               </div>
               <button
                 onClick={() => {

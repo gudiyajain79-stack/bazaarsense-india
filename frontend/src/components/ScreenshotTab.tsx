@@ -73,7 +73,7 @@ export const ScreenshotTab: React.FC<Props> = ({ onSelectStockChart, onAskAdviso
       );
       if (scan.setAsDefaultPortfolio) {
         setDefaultSyncedMsg(
-          `"${file.name}" (${scan.detectedCount} stocks) is now your active default portfolio in Portfolio & More — synced across all devices.`
+          `"${file.name}" (${scan.detectedCount} stocks) is saved to this device's private profile in Portfolio & More. Other devices keep their own separate profile!`
         );
         onPortfolioUpdated?.();
       }

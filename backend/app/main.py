@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Dict, List, Optional
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -29,6 +29,7 @@ from .portfolio_engine import (
     save_settings,
     upsert_holding_direct,
 )
+from .profile_ctx import CURRENT_PROFILE_ID, get_active_profile_id, sanitize_profile_id
 from .quant_engine import analyze_stock
 from .backtester_service import run_backtrader_comparison
 from .ml_engine import get_ml_summary, predict_ml_20d
@@ -59,6 +60,22 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def profile_and_embed_middleware(request: Request, call_next):
+    raw_pid = request.headers.get("X-Profile-Id") or request.query_params.get("profile_id") or "default"
+    token = CURRENT_PROFILE_ID.set(sanitize_profile_id(raw_pid))
+    try:
+        response = await call_next(request)
+        # Allow embedding seamlessly inside Google Sites / Notion / iframes
+        response.headers["Content-Security-Policy"] = "frame-ancestors *"
+        if "X-Frame-Options" in response.headers:
+            del response.headers["X-Frame-Options"]
+        response.headers["X-Active-Profile"] = get_active_profile_id()
+        return response
+    finally:
+        CURRENT_PROFILE_ID.reset(token)
 
 
 @app.on_event("startup")
@@ -142,7 +159,17 @@ class OptionEvaluateRequest(BaseModel):
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "market": get_india_market_status()}
+    return {"status": "ok", "profileId": get_active_profile_id(), "market": get_india_market_status()}
+
+
+@app.get("/api/profile/me")
+def profile_me():
+    keys = get_api_keys()
+    return {
+        "profileId": get_active_profile_id(),
+        "label": keys.get("profile_label") or get_active_profile_id(),
+        "activeSource": keys.get("active_portfolio_source") or "Demo Portfolio",
+    }
 
 
 @app.get("/api/market/overview")
@@ -203,15 +230,16 @@ async def screenshot_scan(file: UploadFile = File(...)):
             raise HTTPException(status_code=400, detail="Empty file uploaded")
         fname = file.filename or "screenshot.png"
         result = scan_portfolio_screenshot(content, filename=fname)
-        # Automatically make the most recently uploaded CSV / Excel the DEFAULT active portfolio!
-        if result.get("fileType") in {"csv", "excel"} and result.get("detected"):
+        # Automatically save the uploaded Screenshot, CSV, OR Excel as THIS DEVICE's own fixed profile portfolio!
+        if result.get("detected"):
             saved = replace_portfolio_from_upload(
                 holdings=result["detected"],
                 source_name=fname,
-                source_type=result["fileType"],
+                source_type=result.get("fileType") or "image",
             )
             result["setAsDefaultPortfolio"] = True
             result["activeSource"] = saved["activeSource"]
+            result["profileId"] = get_active_profile_id()
         else:
             result["setAsDefaultPortfolio"] = False
         return result

@@ -23,81 +23,87 @@ from .india_data import (
 )
 from .market_service import fetch_chart_df, fetch_india_vix, fetch_quotes_batch
 from .news_service import get_sentiment_for_symbols
+from .profile_ctx import get_active_profile_id, get_profile_db_path
 from .quant_engine import analyze_stock
 
-DB_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "portfolio.db")
 _DB_LOCK = threading.Lock()
+_INITIALIZED_DBS: set = set()
 
 
 def _conn() -> sqlite3.Connection:
-    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
-    con = sqlite3.connect(DB_PATH)
+    path = get_profile_db_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    con = sqlite3.connect(path)
     con.row_factory = sqlite3.Row
+    if path not in _INITIALIZED_DBS:
+        _ensure_schema(con, path)
     return con
+
+
+def _ensure_schema(con: sqlite3.Connection, path: str) -> None:
+    cur = con.cursor()
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS account (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            initial_capital REAL NOT NULL DEFAULT 100000.0,
+            cash_balance REAL NOT NULL DEFAULT 100000.0,
+            include_charges INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL
+        )
+    """)
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        )
+    """)
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS positions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            symbol TEXT NOT NULL UNIQUE,
+            quantity REAL NOT NULL,
+            avg_price REAL NOT NULL,
+            stop_loss REAL,
+            target_price REAL,
+            product TEXT NOT NULL DEFAULT 'CNC',
+            strategy TEXT NOT NULL DEFAULT 'Combined Trend+S/R+RSI+SMA',
+            entry_date TEXT NOT NULL,
+            notes TEXT DEFAULT ''
+        )
+    """)
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS trades (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            symbol TEXT NOT NULL,
+            side TEXT NOT NULL,
+            product TEXT NOT NULL DEFAULT 'CNC',
+            quantity REAL NOT NULL,
+            price REAL NOT NULL,
+            turnover REAL NOT NULL,
+            charges REAL NOT NULL,
+            net_amount REAL NOT NULL,
+            realised_pnl REAL,
+            strategy TEXT NOT NULL DEFAULT 'Combined Trend+S/R+RSI+SMA',
+            stop_loss REAL,
+            target_price REAL,
+            plan_followed INTEGER NOT NULL DEFAULT 1,
+            mistake_tag TEXT DEFAULT '',
+            entry_reason TEXT DEFAULT '',
+            key_learning TEXT DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'EXECUTED',
+            executed_at TEXT NOT NULL
+        )
+    """)
+    con.commit()
+    row = cur.execute("SELECT id FROM account WHERE id = 1").fetchone()
+    if not row:
+        _seed_default_portfolio(con)
+    _INITIALIZED_DBS.add(path)
 
 
 def init_db() -> None:
     with _DB_LOCK:
         con = _conn()
-        cur = con.cursor()
-        cur.execute("""
-            CREATE TABLE IF NOT EXISTS account (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
-                initial_capital REAL NOT NULL DEFAULT 100000.0,
-                cash_balance REAL NOT NULL DEFAULT 100000.0,
-                include_charges INTEGER NOT NULL DEFAULT 1,
-                created_at TEXT NOT NULL
-            )
-        """)
-        cur.execute("""
-            CREATE TABLE IF NOT EXISTS settings (
-                key TEXT PRIMARY KEY,
-                value TEXT NOT NULL
-            )
-        """)
-        cur.execute("""
-            CREATE TABLE IF NOT EXISTS positions (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                symbol TEXT NOT NULL UNIQUE,
-                quantity REAL NOT NULL,
-                avg_price REAL NOT NULL,
-                stop_loss REAL,
-                target_price REAL,
-                product TEXT NOT NULL DEFAULT 'CNC',
-                strategy TEXT NOT NULL DEFAULT 'Combined Trend+S/R+RSI+SMA',
-                entry_date TEXT NOT NULL,
-                notes TEXT DEFAULT ''
-            )
-        """)
-        cur.execute("""
-            CREATE TABLE IF NOT EXISTS trades (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                symbol TEXT NOT NULL,
-                side TEXT NOT NULL,
-                product TEXT NOT NULL DEFAULT 'CNC',
-                quantity REAL NOT NULL,
-                price REAL NOT NULL,
-                turnover REAL NOT NULL,
-                charges REAL NOT NULL,
-                net_amount REAL NOT NULL,
-                realised_pnl REAL,
-                strategy TEXT NOT NULL DEFAULT 'Combined Trend+S/R+RSI+SMA',
-                stop_loss REAL,
-                target_price REAL,
-                plan_followed INTEGER NOT NULL DEFAULT 1,
-                mistake_tag TEXT DEFAULT '',
-                entry_reason TEXT DEFAULT '',
-                key_learning TEXT DEFAULT '',
-                status TEXT NOT NULL DEFAULT 'EXECUTED',
-                executed_at TEXT NOT NULL
-            )
-        """)
-        con.commit()
-
-        # Seed default account + reference-inspired Indian blue-chip portfolio if empty
-        row = cur.execute("SELECT id FROM account WHERE id = 1").fetchone()
-        if not row:
-            _seed_default_portfolio(con)
         con.close()
 
 

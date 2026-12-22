@@ -19,9 +19,10 @@ from scipy.stats import norm
 
 from .india_data import IST
 from .market_service import fetch_chart_df, fetch_india_vix
+from .profile_ctx import get_profile_db_path
 
-DB_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "portfolio.db")
 _DB_LOCK = threading.Lock()
+_FO_INIT_DBS: set = set()
 _OC_LOCK = threading.Lock()
 _OC_CACHE: Dict[str, Tuple[float, dict]] = {}
 _COOKIE_OPENER = None
@@ -796,49 +797,56 @@ def scan_top_option_picks() -> dict:
 # SEPARATE F&O OPTIONS PAPER TRADING ACCOUNT (₹2,00,000 virtual margin!)
 # ==============================================================================
 
+def _ensure_fo_schema(con: sqlite3.Connection, path: str) -> None:
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS fo_account (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            initial_margin REAL NOT NULL DEFAULT 200000.0,
+            cash_margin REAL NOT NULL DEFAULT 200000.0,
+            updated_at TEXT NOT NULL
+        )
+    """)
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS fo_positions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            strategy_tag TEXT NOT NULL,
+            symbol TEXT NOT NULL,
+            expiry TEXT NOT NULL,
+            strike REAL NOT NULL,
+            opt_type TEXT NOT NULL,
+            action TEXT NOT NULL,
+            lots INTEGER NOT NULL,
+            lot_size INTEGER NOT NULL,
+            entry_price REAL NOT NULL,
+            entry_charges REAL NOT NULL DEFAULT 0.0,
+            status TEXT NOT NULL DEFAULT 'OPEN',
+            exit_price REAL,
+            realised_pnl REAL,
+            opened_at TEXT NOT NULL,
+            closed_at TEXT
+        )
+    """)
+    row = con.execute("SELECT id FROM fo_account WHERE id = 1").fetchone()
+    if not row:
+        now_s = datetime.now(IST).strftime("%d %b %Y, %H:%M IST")
+        con.execute("INSERT INTO fo_account (id, initial_margin, cash_margin, updated_at) VALUES (1, 200000.0, 200000.0, ?)", (now_s,))
+    con.commit()
+    _FO_INIT_DBS.add(path)
+
+
 def _fo_conn() -> sqlite3.Connection:
-    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
-    con = sqlite3.connect(DB_PATH)
+    path = get_profile_db_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    con = sqlite3.connect(path)
     con.row_factory = sqlite3.Row
+    if path not in _FO_INIT_DBS:
+        _ensure_fo_schema(con, path)
     return con
 
 
 def init_options_db() -> None:
     with _DB_LOCK:
         con = _fo_conn()
-        con.execute("""
-            CREATE TABLE IF NOT EXISTS fo_account (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
-                initial_margin REAL NOT NULL DEFAULT 200000.0,
-                cash_margin REAL NOT NULL DEFAULT 200000.0,
-                updated_at TEXT NOT NULL
-            )
-        """)
-        con.execute("""
-            CREATE TABLE IF NOT EXISTS fo_positions (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                strategy_tag TEXT NOT NULL,
-                symbol TEXT NOT NULL,
-                expiry TEXT NOT NULL,
-                strike REAL NOT NULL,
-                opt_type TEXT NOT NULL,
-                action TEXT NOT NULL,
-                lots INTEGER NOT NULL,
-                lot_size INTEGER NOT NULL,
-                entry_price REAL NOT NULL,
-                entry_charges REAL NOT NULL DEFAULT 0.0,
-                status TEXT NOT NULL DEFAULT 'OPEN',
-                exit_price REAL,
-                realised_pnl REAL,
-                opened_at TEXT NOT NULL,
-                closed_at TEXT
-            )
-        """)
-        row = con.execute("SELECT id FROM fo_account WHERE id = 1").fetchone()
-        if not row:
-            now_s = datetime.now(IST).strftime("%d %b %Y, %H:%M IST")
-            con.execute("INSERT INTO fo_account (id, initial_margin, cash_margin, updated_at) VALUES (1, 200000.0, 200000.0, ?)", (now_s,))
-        con.commit()
         con.close()
 
 
