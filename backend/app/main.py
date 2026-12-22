@@ -9,6 +9,7 @@ from typing import Dict, List, Optional
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -52,6 +53,7 @@ load_dotenv()
 
 app = FastAPI(title="BazaarSense — India Paper Trading & Portfolio Intelligence API", version="1.0.0")
 
+app.add_middleware(GZipMiddleware, minimum_size=500)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -72,6 +74,8 @@ async def profile_and_embed_middleware(request: Request, call_next):
         if "X-Frame-Options" in response.headers:
             del response.headers["X-Frame-Options"]
         response.headers["X-Active-Profile"] = get_active_profile_id()
+        if request.url.path.startswith("/assets/"):
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         return response
     finally:
         CURRENT_PROFILE_ID.reset(token)
@@ -235,6 +239,7 @@ async def screenshot_scan(file: UploadFile = File(...)):
             result["setAsDefaultPortfolio"] = True
             result["activeSource"] = saved["activeSource"]
             result["profileId"] = get_active_profile_id()
+            _invalidate_pf_cache(get_active_profile_id())
         else:
             result["setAsDefaultPortfolio"] = False
         return result
@@ -249,11 +254,13 @@ async def screenshot_scan(file: UploadFile = File(...)):
 @app.post("/api/portfolio/set-active")
 def set_active_portfolio(req: SetActivePortfolioRequest):
     try:
-        return replace_portfolio_from_upload(
+        res = replace_portfolio_from_upload(
             holdings=req.holdings,
             source_name=req.source_name,
             source_type=req.source_type,
         )
+        _invalidate_pf_cache(get_active_profile_id())
+        return res
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
@@ -348,10 +355,31 @@ def news_endpoint(symbol: Optional[str] = None, q: Optional[str] = None, refresh
     return fetch_news(symbol=symbol, query=q, api_keys=api_keys, force_refresh=refresh)
 
 
+# --- Fast in-memory TTL cache for heavy endpoints (portfolio, options picks) ---
+_PF_CACHE: Dict[str, tuple] = {}
+_OPT_PICKS_CACHE: tuple = (0.0, None)
+
+
+def _invalidate_pf_cache(pid: str | None = None) -> None:
+    if pid is None:
+        _PF_CACHE.clear()
+        return
+    keys = [k for k in list(_PF_CACHE.keys()) if k.startswith(f"{pid}|")]
+    for k in keys:
+        _PF_CACHE.pop(k, None)
+
+
 @app.get("/api/portfolio/analysis")
-def portfolio_analysis(horizon: int = Query(30, ge=15, le=90)):
+def portfolio_analysis(horizon: int = Query(30, ge=15, le=90), refresh: bool = False):
     try:
-        return analyze_full_portfolio(horizon_days=horizon)
+        pid = get_active_profile_id()
+        ck = f"{pid}|{horizon}"
+        now = time.time()
+        if not refresh and ck in _PF_CACHE and (now - _PF_CACHE[ck][0]) < 90:
+            return _PF_CACHE[ck][1]
+        res = analyze_full_portfolio(horizon_days=horizon)
+        _PF_CACHE[ck] = (now, res)
+        return res
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
@@ -359,7 +387,7 @@ def portfolio_analysis(horizon: int = Query(30, ge=15, le=90)):
 @app.post("/api/portfolio/trade")
 def post_trade(req: TradeRequest):
     try:
-        return execute_paper_trade(
+        res_t = execute_paper_trade(
             symbol=req.symbol,
             side=req.side,
             quantity=req.quantity,
@@ -373,6 +401,8 @@ def post_trade(req: TradeRequest):
             mistake_tag=req.mistake_tag,
             key_learning=req.key_learning,
         )
+        _invalidate_pf_cache(get_active_profile_id())
+        return res_t
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
@@ -396,11 +426,13 @@ def import_holding(req: ImportHoldingRequest):
 
 @app.delete("/api/portfolio/holding/{symbol}")
 def remove_holding(symbol: str):
+    _invalidate_pf_cache(get_active_profile_id())
     return delete_holding(symbol)
 
 
 @app.post("/api/portfolio/reset")
 def post_reset(req: ResetRequest):
+    _invalidate_pf_cache(get_active_profile_id())
     return reset_account(initial_capital=req.initial_capital, load_demo=req.load_demo)
 
 
@@ -464,9 +496,15 @@ def options_expiries(symbol: str):
 
 
 @app.get("/api/options/picks")
-def options_picks():
+def options_picks(refresh: bool = False):
+    global _OPT_PICKS_CACHE
     try:
-        return scan_top_option_picks()
+        now = time.time()
+        if not refresh and _OPT_PICKS_CACHE[1] is not None and (now - _OPT_PICKS_CACHE[0]) < 90:
+            return _OPT_PICKS_CACHE[1]
+        res = scan_top_option_picks()
+        _OPT_PICKS_CACHE = (now, res)
+        return res
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
@@ -543,10 +581,10 @@ async def _upstream_market_poller():
             _LIVE_STATE["market"] = status
             _LIVE_STATE["seq"] += 1
             _LIVE_STATE["lastUpstreamTs"] = time.time()
-            interval = 5.0 if status.get("is_open") else 30.0
+            interval = 8.0 if status.get("is_open") else 60.0
             _LIVE_STATE["upstreamIntervalSec"] = interval
         except Exception:
-            interval = 10.0
+            interval = 15.0
         await asyncio.sleep(interval)
 
 

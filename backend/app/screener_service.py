@@ -15,7 +15,7 @@ from .quant_engine import analyze_stock
 from .universe_service import lookup_stock_in_universe
 
 SCREENER_CACHE_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "screener_cache.json")
-SCREENER_TTL_SECONDS = 900  # 15 min cache for fast UX & zero rate limits
+SCREENER_TTL_SECONDS = 1800  # 30 min cache for blazing fast repeat loads & low RAM
 _CACHE_LOCK = threading.Lock()
 _SCREENER_CACHE: Optional[tuple] = None
 

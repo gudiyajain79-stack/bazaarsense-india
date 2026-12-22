@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import {
   BarChart3,
   Camera,
@@ -24,14 +24,23 @@ import {
 import type { IndexQuote, MarketStatus, PortfolioAnalysis } from './types';
 import { formatPct, toneClass } from './utils/format';
 import { ScreenshotTab } from './components/ScreenshotTab';
-import { TopPicksTab } from './components/TopPicksTab';
-import { AdvisorTab } from './components/AdvisorTab';
-import { OptionsTab } from './components/OptionsTab';
-import { PortfolioTab } from './components/PortfolioTab';
-import { StockLabTab } from './components/StockLabTab';
-import { TradeJournalTab } from './components/TradeJournalTab';
-import { NewsTab } from './components/NewsTab';
-import { ComparisonTab } from './components/ComparisonTab';
+
+// Code-split heavy chart/data tabs so initial mobile & cloud load is blazingly fast!
+const TopPicksTab = React.lazy(() => import('./components/TopPicksTab').then((m) => ({ default: m.TopPicksTab })));
+const AdvisorTab = React.lazy(() => import('./components/AdvisorTab').then((m) => ({ default: m.AdvisorTab })));
+const OptionsTab = React.lazy(() => import('./components/OptionsTab').then((m) => ({ default: m.OptionsTab })));
+const PortfolioTab = React.lazy(() => import('./components/PortfolioTab').then((m) => ({ default: m.PortfolioTab })));
+const StockLabTab = React.lazy(() => import('./components/StockLabTab').then((m) => ({ default: m.StockLabTab })));
+const TradeJournalTab = React.lazy(() => import('./components/TradeJournalTab').then((m) => ({ default: m.TradeJournalTab })));
+const NewsTab = React.lazy(() => import('./components/NewsTab').then((m) => ({ default: m.NewsTab })));
+const ComparisonTab = React.lazy(() => import('./components/ComparisonTab').then((m) => ({ default: m.ComparisonTab })));
+
+const TabFallback: React.FC = () => (
+  <div className="h-[40vh] flex flex-col items-center justify-center gap-2 text-slate-400">
+    <Loader2 className="w-6 h-6 animate-spin text-sky-400" />
+    <span className="text-xs">Loading view…</span>
+  </div>
+);
 
 type MainTab = 'scan' | 'picks' | 'ask' | 'options' | 'more';
 type MoreSubTab = 'portfolio' | 'lab' | 'trade' | 'news' | 'comparison';
@@ -49,7 +58,7 @@ export function App() {
   const [tradePrefill, setTradePrefill] = useState<{ symbol: string; price: number; sl: number; target: number } | null>(null);
   const [loadingPortfolio, setLoadingPortfolio] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [tickMs, setTickMs] = useState<number>(100);
+  const [tickMs, setTickMs] = useState<number>(1000);
   const [liveTime, setLiveTime] = useState<string>('');
   const [wsConnected, setWsConnected] = useState<boolean>(false);
   const [profileId, setProfileId] = useState<string>(() => getDeviceProfileId());
@@ -86,9 +95,16 @@ export function App() {
 
   useEffect(() => {
     loadHeader();
-    loadPortfolio(horizon);
+    // Lazy-load heavy portfolio analytics only when user opens Portfolio & More (keeps initial load instant!)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (tab === 'more' && (subTab === 'portfolio' || subTab === 'trade') && !portfolio && !loadingPortfolio) {
+      loadPortfolio(horizon);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, subTab]);
 
   // Live WebSocket auto-refresh stream (100ms / 1s / 5s / Off)
   useEffect(() => {
@@ -340,6 +356,7 @@ export function App() {
 
       {/* Main Content */}
       <main className="max-w-[1360px] w-full mx-auto px-4 lg:px-6 py-5 flex-1 space-y-4">
+        <Suspense fallback={<TabFallback />}>
         {tab === 'scan' && (
           <ScreenshotTab
             onSelectStockChart={openChart}
@@ -433,6 +450,7 @@ export function App() {
             {subTab === 'comparison' && <ComparisonTab />}
           </div>
         )}
+        </Suspense>
       </main>
 
       <footer className="border-t border-slate-800/70 py-3 px-4 text-center text-[11px] text-slate-500">
