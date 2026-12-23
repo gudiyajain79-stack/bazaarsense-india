@@ -76,6 +76,22 @@ export const api = {
     const { data } = await http.delete(`/portfolio/holding/${encodeURIComponent(symbol)}`);
     return data;
   },
+  updateDemoCapital: async (amount: number, mode: 'set_cash' | 'add_cash' | 'set_initial' = 'set_cash') => {
+    const { data } = await http.post('/portfolio/capital', { amount, mode });
+    return data;
+  },
+  deleteTrade: async (tradeId: number) => {
+    const { data } = await http.delete(`/portfolio/trade/${tradeId}`);
+    return data;
+  },
+  squareOffHolding: async (symbol: string, exit_price?: number) => {
+    const { data } = await http.post(`/portfolio/square-off/${encodeURIComponent(symbol)}`, { exit_price });
+    return data;
+  },
+  dailyPnl: async (segment: 'ALL' | 'CNC' | 'MIS' | 'FO' = 'ALL', days = 90) => {
+    const { data } = await http.get<any>('/pnl/daily', { params: { segment, days }, timeout: 30000 });
+    return data;
+  },
   resetAccount: async (initial_capital = 100000, load_demo = true) => {
     const { data } = await http.post('/portfolio/reset', { initial_capital, load_demo });
     return data;
@@ -191,6 +207,14 @@ export const api = {
   },
   optionsReset: async (initial_margin = 200000) => {
     const { data } = await http.post<any>('/options/reset', { initial_margin });
+    return data;
+  },
+  optionsUpdateCapital: async (amount: number, mode: 'set_cash' | 'add_cash' | 'set_initial' = 'set_cash') => {
+    const { data } = await http.post<any>('/options/capital', { amount, mode });
+    return data;
+  },
+  optionsDeletePosition: async (posId: number) => {
+    const { data } = await http.delete<any>(`/options/position/${posId}`);
     return data;
   },
 };

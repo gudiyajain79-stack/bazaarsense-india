@@ -1214,3 +1214,60 @@ def reset_options_account(initial_margin: float = 200000.0) -> dict:
         con.commit()
         con.close()
     return {"ok": True, "initialMargin": initial_margin}
+
+
+def update_options_capital(amount: float, mode: str = "set_cash") -> dict:
+    """Update F&O paper trading demo margin WITHOUT wiping open or closed option positions!"""
+    init_options_db()
+    amt = float(amount)
+    mode_l = mode.lower().strip()
+    now_s = datetime.now(IST).strftime("%d %b %Y, %H:%M IST")
+    with _DB_LOCK:
+        con = _fo_conn()
+        acc = dict(con.execute("SELECT * FROM fo_account WHERE id = 1").fetchone())
+        cur_cash = float(acc["cash_margin"])
+        cur_init = float(acc["initial_margin"])
+        if mode_l == "add_cash":
+            new_cash = max(0.0, round(cur_cash + amt, 2))
+            new_init = max(0.0, round(cur_init + amt, 2))
+        elif mode_l == "set_initial":
+            new_cash = cur_cash
+            new_init = max(1000.0, round(amt, 2))
+        else:  # set_cash
+            if amt < 0:
+                con.close()
+                raise ValueError("F&O demo margin cannot be negative.")
+            delta = amt - cur_cash
+            new_cash = round(amt, 2)
+            new_init = max(new_cash, round(cur_init + delta, 2))
+        con.execute("UPDATE fo_account SET initial_margin=?, cash_margin=?, updated_at=? WHERE id=1", (new_init, new_cash, now_s))
+        con.commit()
+        con.close()
+    return {"ok": True, "initialMargin": new_init, "cashMargin": new_cash, "mode": mode_l}
+
+
+def delete_option_position(pos_id: int) -> dict:
+    """
+    Delete an individual F&O open OR closed paper trade position.
+    If OPEN, refunds the exact entry premium debit/credit + entry charges back to cash_margin.
+    """
+    init_options_db()
+    now_s = datetime.now(IST).strftime("%d %b %Y, %H:%M IST")
+    with _DB_LOCK:
+        con = _fo_conn()
+        pos = con.execute("SELECT * FROM fo_positions WHERE id = ?", (int(pos_id),)).fetchone()
+        if not pos:
+            con.close()
+            raise ValueError(f"F&O position #{pos_id} not found.")
+        p = dict(pos)
+        if p["status"] == "OPEN":
+            acc = dict(con.execute("SELECT * FROM fo_account WHERE id = 1").fetchone())
+            total_qty = int(p["lots"]) * int(p["lot_size"])
+            # Reverse execute_option_paper_order cash impact
+            refund = (float(p["entry_price"]) * total_qty + float(p["entry_charges"])) if p["action"] == "BUY" else (-float(p["entry_price"]) * total_qty + float(p["entry_charges"]))
+            new_cash = round(float(acc["cash_margin"]) + refund, 2)
+            con.execute("UPDATE fo_account SET cash_margin=?, updated_at=? WHERE id=1", (new_cash, now_s))
+        con.execute("DELETE FROM fo_positions WHERE id = ?", (int(pos_id),))
+        con.commit()
+        con.close()
+    return {"ok": True, "deletedPosId": int(pos_id), "wasOpen": p["status"] == "OPEN"}

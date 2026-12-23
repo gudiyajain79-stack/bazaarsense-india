@@ -67,6 +67,7 @@ export const TradeJournalTab: React.FC<Props> = ({ data, prefill, onRefresh }) =
 
   // Import real portfolio state
   const [showImport, setShowImport] = useState(false);
+  const [capInput, setCapInput] = useState(String(Math.round(data.account.cashBalance || 100000)));
   const [impSym, setImpSym] = useState('HDFCBANK.NS');
   const [impQty, setImpQty] = useState(10);
   const [impAvg, setImpAvg] = useState(850);
@@ -318,21 +319,62 @@ export const TradeJournalTab: React.FC<Props> = ({ data, prefill, onRefresh }) =
 
         {/* Right: Strategy Performance, Import Real Portfolio & Discipline Stats */}
         <div className="xl:col-span-2 space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0e1626] border border-slate-800/90 rounded-2xl p-4">
-            <div>
-              <h3 className="text-sm font-semibold text-white">Manage &amp; Analyze Your Own Portfolio</h3>
-              <p className="text-[11px] text-slate-400">Import your real NSE/BSE holdings to run full Monte Carlo scenarios, correlation &amp; news analysis</p>
+          <div className="bg-[#0e1626] border border-slate-800/90 rounded-2xl p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-white">Manage Demo Capital &amp; Portfolio</h3>
+                <p className="text-[11px] text-slate-400">Update demo cash without wiping holdings, import real scripts, or reset</p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button onClick={() => setShowImport(!showImport)} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-xs cursor-pointer">
+                  <Upload className="w-3.5 h-3.5" /> Import Holding
+                </button>
+                <button onClick={() => handleReset(true)} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs cursor-pointer">
+                  <RotateCcw className="w-3.5 h-3.5" /> Reset Demo (₹1L)
+                </button>
+                <button onClick={() => handleReset(false)} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 hover:border-rose-500/50 text-slate-300 text-xs cursor-pointer">
+                  Fresh ₹1L Cash
+                </button>
+              </div>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <button onClick={() => setShowImport(!showImport)} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-xs cursor-pointer">
-                <Upload className="w-3.5 h-3.5" /> Import Holding
+            {/* Non-destructive Demo Amount Updater */}
+            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800/80 text-xs">
+              <Wallet className="w-3.5 h-3.5 text-emerald-400" />
+              <span className="text-slate-400">Available Demo Cash:</span>
+              <span className="font-mono font-bold text-white mr-1">{formatINR(data.account.cashBalance, 0)}</span>
+              <input
+                type="number"
+                value={capInput}
+                onChange={(e) => setCapInput(e.target.value)}
+                className="w-28 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs font-mono text-white"
+                placeholder="₹ amount"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await api.updateDemoCapital(Number(capInput) || 0, 'set_cash');
+                  setMsg({ type: 'ok', text: `Demo cash updated to ${formatINR(res.cashBalance, 0)} (holdings preserved!)` });
+                  onRefresh();
+                }}
+                className="px-2.5 py-1 rounded-lg bg-emerald-500 text-slate-950 font-bold text-[11px] cursor-pointer"
+              >
+                Set Cash ₹
               </button>
-              <button onClick={() => handleReset(true)} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs cursor-pointer">
-                <RotateCcw className="w-3.5 h-3.5" /> Reset Demo (₹1L)
-              </button>
-              <button onClick={() => handleReset(false)} className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 hover:border-rose-500/50 text-slate-300 text-xs cursor-pointer">
-                Fresh ₹1L Cash
-              </button>
+              {[50000, 100000, 500000].map((add) => (
+                <button
+                  key={add}
+                  type="button"
+                  onClick={async () => {
+                    const res = await api.updateDemoCapital(add, 'add_cash');
+                    setCapInput(String(Math.round(res.cashBalance)));
+                    setMsg({ type: 'ok', text: `Added ${formatINR(add, 0)} demo cash → Balance ${formatINR(res.cashBalance, 0)}` });
+                    onRefresh();
+                  }}
+                  className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 font-semibold text-[10px] cursor-pointer"
+                >
+                  +{add >= 100000 ? `${add / 100000}L` : `${add / 1000}K`}
+                </button>
+              ))}
             </div>
           </div>
 
@@ -422,10 +464,23 @@ export const TradeJournalTab: React.FC<Props> = ({ data, prefill, onRefresh }) =
                   <span className="text-slate-400 font-mono">{h.quantity} @ {formatINR(h.avgPrice, 0)}</span>
                   <button
                     onClick={async () => {
+                      if (!window.confirm(`Square off ${h.short} (${h.quantity} qty @ live LTP)?`)) return;
+                      await api.squareOffHolding(h.symbol, h.ltp);
+                      setMsg({ type: 'ok', text: `Squared off ${h.short} & logged P&L to Day-wise P&L.` });
+                      onRefresh();
+                    }}
+                    title="Square off at live LTP"
+                    className="px-1.5 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/35 text-amber-300 text-[9px] font-bold cursor-pointer"
+                  >
+                    Exit
+                  </button>
+                  <button
+                    onClick={async () => {
+                      if (!window.confirm(`Delete ${h.short} from holdings?`)) return;
                       await api.deleteHolding(h.symbol);
                       onRefresh();
                     }}
-                    title="Remove holding"
+                    title="Delete holding"
                     className="text-slate-500 hover:text-rose-400 cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -454,7 +509,8 @@ export const TradeJournalTab: React.FC<Props> = ({ data, prefill, onRefresh }) =
                 <th className="text-right px-3 py-2.5">Realised P&amp;L</th>
                 <th className="text-left px-3 py-2.5">Strategy</th>
                 <th className="text-center px-3 py-2.5">Plan?</th>
-                <th className="text-left px-4 py-2.5">Mistake / Learning</th>
+                <th className="text-left px-3 py-2.5">Mistake / Learning</th>
+                <th className="text-right px-4 py-2.5">Del</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60">
@@ -472,9 +528,23 @@ export const TradeJournalTab: React.FC<Props> = ({ data, prefill, onRefresh }) =
                   </td>
                   <td className="px-3 py-2.5 text-[11px] text-slate-300 max-w-[160px] truncate">{t.strategy}</td>
                   <td className="px-3 py-2.5 text-center">{t.plan_followed ? <span className="text-emerald-400">✓</span> : <span className="text-rose-400">✗</span>}</td>
-                  <td className="px-4 py-2.5 text-[11px] text-slate-400 max-w-[260px]">
+                  <td className="px-3 py-2.5 text-[11px] text-slate-400 max-w-[260px]">
                     {t.mistake_tag && <span className="inline-block mr-1.5 px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 text-[10px]">{t.mistake_tag}</span>}
                     {t.key_learning || t.entry_reason}
+                  </td>
+                  <td className="px-4 py-2.5 text-right">
+                    <button
+                      onClick={async () => {
+                        if (!window.confirm(`Delete trade #${t.id} (${shortSym(t.symbol)} ${t.side}) from journal?`)) return;
+                        await api.deleteTrade(t.id);
+                        setMsg({ type: 'ok', text: `Deleted trade #${t.id} from journal.` });
+                        onRefresh();
+                      }}
+                      title="Delete trade log entry"
+                      className="p-1 rounded-lg hover:bg-rose-500/20 text-slate-500 hover:text-rose-300 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   </td>
                 </tr>
               ))}

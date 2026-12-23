@@ -2,6 +2,7 @@ import React, { Suspense, useEffect, useState } from 'react';
 import {
   Activity,
   BarChart3,
+  CalendarDays,
   Camera,
   CandlestickChart,
   Compass,
@@ -36,6 +37,7 @@ const IndiaEdgeTab = React.lazy(() => import('./components/IndiaEdgeTab').then((
 const PortfolioTab = React.lazy(() => import('./components/PortfolioTab').then((m) => ({ default: m.PortfolioTab })));
 const StockLabTab = React.lazy(() => import('./components/StockLabTab').then((m) => ({ default: m.StockLabTab })));
 const TradeJournalTab = React.lazy(() => import('./components/TradeJournalTab').then((m) => ({ default: m.TradeJournalTab })));
+const DailyPnLTab = React.lazy(() => import('./components/DailyPnLTab').then((m) => ({ default: m.DailyPnLTab })));
 const NewsTab = React.lazy(() => import('./components/NewsTab').then((m) => ({ default: m.NewsTab })));
 const ComparisonTab = React.lazy(() => import('./components/ComparisonTab').then((m) => ({ default: m.ComparisonTab })));
 
@@ -47,7 +49,7 @@ const TabFallback: React.FC = () => (
 );
 
 type MainTab = 'scan' | 'picks' | 'ta' | 'edge' | 'ask' | 'options' | 'more';
-type MoreSubTab = 'portfolio' | 'lab' | 'trade' | 'news' | 'comparison';
+type MoreSubTab = 'portfolio' | 'pnl' | 'lab' | 'trade' | 'news' | 'comparison';
 
 export function App() {
   const [tab, setTab] = useState<MainTab>('scan');
@@ -197,6 +199,7 @@ export function App() {
 
   const subNav: { id: MoreSubTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'portfolio', label: 'Portfolio & Graphs', icon: Compass },
+    { id: 'pnl', label: 'Day-wise P&L', icon: CalendarDays },
     { id: 'lab', label: 'Chart Lab', icon: CandlestickChart },
     { id: 'trade', label: 'Paper Trade', icon: Wallet },
     { id: 'news', label: 'Live News', icon: Newspaper },
@@ -438,12 +441,17 @@ export function App() {
                   onHorizonChange={handleHorizonChange}
                   onSelectStock={openChart}
                   onUploadNew={() => setTab('scan')}
+                  onRefresh={() => loadPortfolio(horizon)}
                   onResetDemo={async () => {
                     await api.resetAccount(100000, true);
                     loadPortfolio(horizon);
                   }}
                 />
               ) : null
+            )}
+
+            {subTab === 'pnl' && (
+              <DailyPnLTab onAccountChanged={() => loadPortfolio(horizon)} />
             )}
 
             {subTab === 'lab' && (

@@ -23,6 +23,7 @@ import {
   RefreshCw,
   RotateCcw,
   Sparkles,
+  Trash2,
   TrendingDown,
   TrendingUp,
   Wallet,
@@ -45,6 +46,7 @@ export const OptionsTab: React.FC = () => {
   const [selectedStratIdx, setSelectedStratIdx] = useState(0);
 
   const [foPortfolio, setFoPortfolio] = useState<any>(null);
+  const [foCapInput, setFoCapInput] = useState<string>('200000');
   const [paperMsg, setPaperMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [executing, setExecuting] = useState<string | null>(null);
 
@@ -718,8 +720,9 @@ export const OptionsTab: React.FC = () => {
               </div>
               <button
                 onClick={async () => {
-                  if (!window.confirm('Reset F&O paper margin account back to ₹2,00,000?')) return;
+                  if (!window.confirm('Reset F&O paper margin account back to ₹2,00,000? (Clears all positions)')) return;
                   await api.optionsReset(200000);
+                  setFoCapInput('200000');
                   loadPaper();
                 }}
                 className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
@@ -728,6 +731,42 @@ export const OptionsTab: React.FC = () => {
                 <RotateCcw className="w-4 h-4" />
               </button>
             </div>
+          </div>
+
+          {/* Non-Destructive F&O Demo Margin Updater */}
+          <div className="bg-[#0e1626] border border-slate-800 rounded-2xl p-3.5 flex flex-wrap items-center gap-2 text-xs">
+            <Wallet className="w-4 h-4 text-purple-400" />
+            <span className="text-slate-400">Update F&amp;O Demo Margin (keeps positions):</span>
+            <input
+              type="number"
+              value={foCapInput}
+              onChange={(e) => setFoCapInput(e.target.value)}
+              className="w-28 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs font-mono text-white"
+            />
+            <button
+              onClick={async () => {
+                const res = await api.optionsUpdateCapital(Number(foCapInput) || 0, 'set_cash');
+                setPaperMsg({ type: 'ok', text: `F&O margin updated to ${formatINR(res.cashMargin, 0)} (positions preserved!)` });
+                loadPaper();
+              }}
+              className="px-2.5 py-1 rounded-lg bg-purple-500 text-white font-bold text-[11px] cursor-pointer"
+            >
+              Set Margin ₹
+            </button>
+            {[100000, 200000, 500000].map((add) => (
+              <button
+                key={add}
+                onClick={async () => {
+                  const res = await api.optionsUpdateCapital(add, 'add_cash');
+                  setFoCapInput(String(Math.round(res.cashMargin)));
+                  setPaperMsg({ type: 'ok', text: `Added ${formatINR(add, 0)} F&O margin → Available ${formatINR(res.cashMargin, 0)}` });
+                  loadPaper();
+                }}
+                className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 font-semibold text-[10px] cursor-pointer"
+              >
+                +{add / 100000}L
+              </button>
+            ))}
           </div>
 
           <div className="bg-[#0e1626] border border-slate-800 rounded-2xl overflow-hidden">
@@ -768,15 +807,79 @@ export const OptionsTab: React.FC = () => {
                         <td className="px-3 py-2.5 text-right text-white">₹{pos.entry_price} / ₹{pos.currentPrice}</td>
                         <td className={`px-3 py-2.5 text-right ${toneClass(pos.thetaPerDay)}`}>{formatSignedINR(pos.thetaPerDay, 0)}</td>
                         <td className={`px-3 py-2.5 text-right font-bold ${toneClass(pos.unrealisedPnl)}`}>{formatSignedINR(pos.unrealisedPnl, 0)}</td>
-                        <td className="px-4 py-2.5 text-right">
+                        <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              onClick={async () => {
+                                await api.optionsClose(pos.id);
+                                loadPaper();
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 text-amber-300 text-[10px] font-bold cursor-pointer"
+                            >
+                              Square Off
+                            </button>
+                            <button
+                              onClick={async () => {
+                                if (!window.confirm(`Delete open option ${pos.symbol} ${pos.strike} ${pos.opt_type}? (Refunds entry margin back to F&O cash)`)) return;
+                                await api.optionsDeletePosition(pos.id);
+                                setPaperMsg({ type: 'ok', text: `Deleted ${pos.symbol} ${pos.strike} ${pos.opt_type} & refunded margin.` });
+                                loadPaper();
+                              }}
+                              title="Delete option position & refund margin"
+                              className="p-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/35 text-rose-300 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* Closed F&O Positions History (with Delete!) */}
+          <div className="bg-[#0e1626] border border-slate-800 rounded-2xl overflow-hidden">
+            <div className="p-3.5 border-b border-slate-800 flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-white">Closed F&amp;O Trades ({(foPortfolio.closedPositions || []).length})</h3>
+              <span className="text-[11px] text-slate-400">Realised P&amp;L feeds directly into Day-wise P&amp;L Console</span>
+            </div>
+            {(foPortfolio.closedPositions || []).length === 0 ? (
+              <div className="p-6 text-center text-xs text-slate-500">No closed F&amp;O positions yet. Square off an open position to see realised P&amp;L here.</div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs font-mono">
+                  <thead className="bg-slate-900/70 text-[10px] text-slate-400 uppercase font-sans">
+                    <tr>
+                      <th className="text-left px-4 py-2.5">Closed</th>
+                      <th className="text-left px-3 py-2.5">Contract</th>
+                      <th className="text-center px-3 py-2.5">Side</th>
+                      <th className="text-right px-3 py-2.5">Entry / Exit</th>
+                      <th className="text-right px-3 py-2.5">Realised P&amp;L</th>
+                      <th className="text-right px-4 py-2.5">Del</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/60">
+                    {(foPortfolio.closedPositions || []).map((c: any) => (
+                      <tr key={c.id}>
+                        <td className="px-4 py-2 text-[10px] text-slate-400 whitespace-nowrap">{c.closed_at}</td>
+                        <td className="px-3 py-2 text-white font-semibold">{c.symbol} {c.strike} {c.opt_type} <span className="text-[10px] text-slate-400">({c.lots}L)</span></td>
+                        <td className="px-3 py-2 text-center">{c.action}</td>
+                        <td className="px-3 py-2 text-right text-slate-300">₹{c.entry_price} / ₹{c.exit_price}</td>
+                        <td className={`px-3 py-2 text-right font-bold ${toneClass(c.realised_pnl)}`}>{formatSignedINR(c.realised_pnl, 2)}</td>
+                        <td className="px-4 py-2 text-right">
                           <button
                             onClick={async () => {
-                              await api.optionsClose(pos.id);
+                              if (!window.confirm(`Delete closed F&O trade #${c.id}?`)) return;
+                              await api.optionsDeletePosition(c.id);
                               loadPaper();
                             }}
-                            className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 text-rose-300 text-[10px] font-bold cursor-pointer"
+                            title="Delete closed F&O trade"
+                            className="p-1 rounded-lg hover:bg-rose-500/20 text-slate-500 hover:text-rose-300 cursor-pointer"
                           >
-                            Square Off
+                            <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         </td>
                       </tr>

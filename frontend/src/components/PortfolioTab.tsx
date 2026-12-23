@@ -28,11 +28,14 @@ import {
   CheckCircle2,
   Compass,
   Info,
+  Pencil,
   ShieldAlert,
   Sparkles,
+  Trash2,
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
+import { api } from '../api';
 import type { PortfolioAnalysis } from '../types';
 import { formatINR, formatPct, formatSignedINR, sentimentBadgeClass, toneClass } from '../utils/format';
 
@@ -43,6 +46,7 @@ interface Props {
   onSelectStock: (symbol: string) => void;
   onUploadNew?: () => void;
   onResetDemo?: () => void;
+  onRefresh?: () => void;
 }
 
 const SECTOR_COLORS = ['#38bdf8', '#10b981', '#a855f7', '#f59e0b', '#f43f5e', '#2dd4bf', '#6366f1', '#fb923c'];
@@ -55,8 +59,10 @@ function corrColor(val: number): string {
   return 'bg-emerald-500/50 text-emerald-50';
 }
 
-export const PortfolioTab: React.FC<Props> = ({ data, horizon, onHorizonChange, onSelectStock, onUploadNew, onResetDemo }) => {
+export const PortfolioTab: React.FC<Props> = ({ data, horizon, onHorizonChange, onSelectStock, onUploadNew, onResetDemo, onRefresh }) => {
   const [curveMode, setCurveMode] = useState<'equity' | 'drawdown'>('equity');
+  const [editHolding, setEditHolding] = useState<{ symbol: string; short: string; qty: string; avg: string; sl: string; target: string } | null>(null);
+  const [busySym, setBusySym] = useState<string | null>(null);
   const { account, journalStats, riskMetrics, monteCarlo, sectors, holdings, diagnostics, accuracyComparison, stressTests, activeSource } = data;
   const mostProb = monteCarlo.scenarios.find((s) => s.id === monteCarlo.mostProbableId) || monteCarlo.scenarios[1];
   const isCustomUpload = Boolean(activeSource?.isCustom);
@@ -577,7 +583,8 @@ export const PortfolioTab: React.FC<Props> = ({ data, horizon, onHorizonChange, 
                 <th className="text-right px-3 py-3">P&amp;L</th>
                 <th className="text-center px-3 py-3">Regime / RSI</th>
                 <th className="text-center px-3 py-3">News</th>
-                <th className="text-center px-4 py-3">Signal Verdict</th>
+                <th className="text-center px-3 py-3">Signal Verdict</th>
+                <th className="text-right px-4 py-3">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/70">
@@ -625,7 +632,7 @@ export const PortfolioTab: React.FC<Props> = ({ data, horizon, onHorizonChange, 
                       {h.sentiment.label}
                     </span>
                   </td>
-                  <td className="px-4 py-3 text-center">
+                  <td className="px-3 py-3 text-center">
                     {h.signal ? (
                       <div className="inline-flex flex-col items-center gap-0.5">
                         <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
@@ -642,12 +649,114 @@ export const PortfolioTab: React.FC<Props> = ({ data, horizon, onHorizonChange, 
                       </div>
                     ) : '—'}
                   </td>
+                  <td className="px-4 py-3 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        title="Edit qty / avg price"
+                        onClick={() => setEditHolding({
+                          symbol: h.symbol,
+                          short: h.short,
+                          qty: String(h.quantity),
+                          avg: String(h.avgPrice),
+                          sl: h.stopLoss ? String(h.stopLoss) : '',
+                          target: h.targetPrice ? String(h.targetPrice) : '',
+                        })}
+                        className="p-1.5 rounded-lg bg-slate-800 hover:bg-sky-500/25 text-slate-300 hover:text-sky-300 cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        title="Square Off (logs realised P&L to Day-wise P&L)"
+                        disabled={busySym === h.symbol}
+                        onClick={async () => {
+                          if (!window.confirm(`Square off ${h.short} (${h.quantity} qty @ live LTP ₹${h.ltp}) and log realised P&L?`)) return;
+                          setBusySym(h.symbol);
+                          try {
+                            await api.squareOffHolding(h.symbol, h.ltp);
+                            onRefresh?.();
+                          } finally {
+                            setBusySym(null);
+                          }
+                        }}
+                        className="px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/30 text-amber-300 text-[10px] font-bold cursor-pointer disabled:opacity-40"
+                      >
+                        Exit
+                      </button>
+                      <button
+                        title="Delete script from portfolio"
+                        disabled={busySym === h.symbol}
+                        onClick={async () => {
+                          if (!window.confirm(`Delete ${h.short} from your portfolio? (Does not affect cash balance)`)) return;
+                          setBusySym(h.symbol);
+                          try {
+                            await api.deleteHolding(h.symbol);
+                            onRefresh?.();
+                          } finally {
+                            setBusySym(null);
+                          }
+                        }}
+                        className="p-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/35 text-rose-300 cursor-pointer disabled:opacity-40"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       </div>
+
+      {/* Inline Edit Holding Modal */}
+      {editHolding && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" onClick={() => setEditHolding(null)}>
+          <div className="bg-[#0e1626] border border-slate-700 rounded-2xl p-5 w-full max-w-sm space-y-3" onClick={(e) => e.stopPropagation()}>
+            <h4 className="text-sm font-bold text-white">Edit Holding — {editHolding.short}</h4>
+            <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <label className="space-y-1">
+                <span className="text-[10px] text-slate-400">Quantity</span>
+                <input type="number" step="1" value={editHolding.qty} onChange={(e) => setEditHolding({ ...editHolding, qty: e.target.value })}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono" />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[10px] text-slate-400">Avg Price (₹)</span>
+                <input type="number" step="0.05" value={editHolding.avg} onChange={(e) => setEditHolding({ ...editHolding, avg: e.target.value })}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono" />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[10px] text-slate-400">Stop-Loss (opt)</span>
+                <input type="number" step="0.05" value={editHolding.sl} onChange={(e) => setEditHolding({ ...editHolding, sl: e.target.value })}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono" />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[10px] text-slate-400">Target (opt)</span>
+                <input type="number" step="0.05" value={editHolding.target} onChange={(e) => setEditHolding({ ...editHolding, target: e.target.value })}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white font-mono" />
+              </label>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button onClick={() => setEditHolding(null)} className="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 text-xs cursor-pointer">Cancel</button>
+              <button
+                onClick={async () => {
+                  await api.importHolding({
+                    symbol: editHolding.symbol,
+                    quantity: Number(editHolding.qty) || 1,
+                    avg_price: Number(editHolding.avg) || 1,
+                    stop_loss: editHolding.sl ? Number(editHolding.sl) : null,
+                    target_price: editHolding.target ? Number(editHolding.target) : null,
+                  });
+                  setEditHolding(null);
+                  onRefresh?.();
+                }}
+                className="px-4 py-1.5 rounded-lg bg-sky-500 text-slate-950 font-bold text-xs cursor-pointer"
+              >
+                Save Changes
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

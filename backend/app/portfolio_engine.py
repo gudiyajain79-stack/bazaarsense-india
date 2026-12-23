@@ -472,6 +472,80 @@ def delete_holding(symbol: str) -> dict:
     return {"ok": True, "symbol": sym}
 
 
+def update_demo_capital(amount: float, mode: str = "set_cash") -> dict:
+    """
+    Update Equity paper trading demo cash/capital WITHOUT wiping holdings or trade history!
+    mode:
+      - 'set_cash': sets available cash_balance to `amount`
+      - 'add_cash': adds `amount` (can be negative to withdraw) to cash_balance & initial_capital
+      - 'set_initial': updates initial_capital baseline only
+    """
+    amt = float(amount)
+    mode_l = mode.lower().strip()
+    with _DB_LOCK:
+        con = _conn()
+        acc = dict(con.execute("SELECT * FROM account WHERE id = 1").fetchone())
+        cur_cash = float(acc["cash_balance"])
+        cur_init = float(acc["initial_capital"])
+        if mode_l == "add_cash":
+            new_cash = max(0.0, round(cur_cash + amt, 2))
+            new_init = max(0.0, round(cur_init + amt, 2))
+        elif mode_l == "set_initial":
+            new_cash = cur_cash
+            new_init = max(1000.0, round(amt, 2))
+        else:  # set_cash
+            if amt < 0:
+                raise ValueError("Demo cash balance cannot be negative.")
+            delta = amt - cur_cash
+            new_cash = round(amt, 2)
+            new_init = max(new_cash, round(cur_init + delta, 2))
+        con.execute("UPDATE account SET initial_capital = ?, cash_balance = ? WHERE id = 1", (new_init, new_cash))
+        con.commit()
+        con.close()
+    return {"ok": True, "initialCapital": new_init, "cashBalance": new_cash, "mode": mode_l}
+
+
+def delete_trade(trade_id: int) -> dict:
+    """Delete an individual paper trade entry from the trading journal."""
+    with _DB_LOCK:
+        con = _conn()
+        row = con.execute("SELECT id, symbol FROM trades WHERE id = ?", (int(trade_id),)).fetchone()
+        if not row:
+            con.close()
+            raise ValueError(f"Trade #{trade_id} not found.")
+        con.execute("DELETE FROM trades WHERE id = ?", (int(trade_id),))
+        con.commit()
+        con.close()
+    return {"ok": True, "deletedTradeId": int(trade_id), "symbol": row["symbol"]}
+
+
+def square_off_holding(symbol: str, exit_price: Optional[float] = None) -> dict:
+    """1-click Square Off of an entire open equity holding at live LTP (logs realised P&L + Indian charges!)."""
+    sym = normalize_symbol(symbol)
+    with _DB_LOCK:
+        con = _conn()
+        row = con.execute("SELECT * FROM positions WHERE symbol = ?", (sym,)).fetchone()
+        con.close()
+    if not row:
+        raise ValueError(f"No open holding found for {sym}.")
+    p = dict(row)
+    qty = float(p["quantity"])
+    px = float(exit_price) if (exit_price is not None and float(exit_price) > 0) else 0.0
+    if px <= 0:
+        from .market_service import fetch_quotes_batch
+        q = fetch_quotes_batch([sym]).get(sym)
+        px = float(q["price"]) if q and q.get("price") else float(p["avg_price"])
+    return execute_paper_trade(
+        symbol=sym,
+        side="SELL",
+        quantity=qty,
+        price=px,
+        product=p.get("product") or "CNC",
+        strategy=p.get("strategy") or "Square Off",
+        entry_reason="1-click Square Off from Portfolio / Paper Trade",
+    )
+
+
 def analyze_full_portfolio(horizon_days: int = 30) -> dict:
     state = get_account_state()
     acc = state["account"]

@@ -494,6 +494,49 @@ def remove_holding(symbol: str):
     return delete_holding(symbol)
 
 
+@app.post("/api/portfolio/capital")
+def portfolio_update_capital(payload: dict):
+    try:
+        from .portfolio_engine import update_demo_capital
+        _invalidate_pf_cache(get_active_profile_id())
+        return update_demo_capital(
+            amount=float(payload.get("amount", 100000)),
+            mode=str(payload.get("mode", "set_cash")),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/portfolio/trade/{trade_id}")
+def portfolio_delete_trade(trade_id: int):
+    try:
+        from .portfolio_engine import delete_trade
+        _invalidate_pf_cache(get_active_profile_id())
+        return delete_trade(trade_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/portfolio/square-off/{symbol}")
+def portfolio_square_off(symbol: str, payload: Optional[dict] = None):
+    try:
+        from .portfolio_engine import square_off_holding
+        _invalidate_pf_cache(get_active_profile_id())
+        exit_px = (payload or {}).get("exit_price")
+        return square_off_holding(symbol, exit_price=float(exit_px) if exit_px else None)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/pnl/daily")
+def daily_pnl(segment: str = Query("ALL", description="ALL, CNC, MIS, or FO"), days: int = Query(90, ge=30, le=180)):
+    try:
+        from .pnl_service import get_daily_pnl_report
+        return get_daily_pnl_report(segment=segment, days=days)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
 @app.post("/api/portfolio/reset")
 def post_reset(req: ResetRequest):
     _invalidate_pf_cache(get_active_profile_id())
@@ -629,6 +672,27 @@ def options_evaluate(req: OptionEvaluateRequest):
 @app.post("/api/options/reset")
 def options_reset(req: OptionResetRequest):
     return reset_options_account(initial_margin=req.initial_margin)
+
+
+@app.post("/api/options/capital")
+def options_update_capital(payload: dict):
+    try:
+        from .options_engine import update_options_capital
+        return update_options_capital(
+            amount=float(payload.get("amount", 200000)),
+            mode=str(payload.get("mode", "set_cash")),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/options/position/{pos_id}")
+def options_delete_pos(pos_id: int):
+    try:
+        from .options_engine import delete_option_position
+        return delete_option_position(pos_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
 
 
 # --- Live WebSocket Stream (supports 100ms UI ticks backed by safe upstream NSE/Yahoo refresh) ---
