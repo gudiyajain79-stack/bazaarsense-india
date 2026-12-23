@@ -133,6 +133,14 @@ export const api = {
     const { data } = await http.get<any>(`/ml/predict/${encodeURIComponent(symbol)}`, { timeout: 60000 });
     return data;
   },
+  favorableScripts: async (refresh = false) => {
+    const { data } = await http.get<any>('/favorable-scripts', { params: { refresh }, timeout: 45000 });
+    return data;
+  },
+  technicalAnalysis: async (symbol: string, mode: 'swing' | 'intraday' = 'swing') => {
+    const { data } = await http.get<any>(`/technical/${encodeURIComponent(symbol)}`, { params: { mode }, timeout: 30000 });
+    return data;
+  },
   optionsPicks: async () => {
     const { data } = await http.get<any>('/options/picks', { timeout: 60000 });
     return data;

@@ -314,6 +314,24 @@ def ml_predict(symbol: str):
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@app.get("/api/favorable-scripts")
+def favorable_scripts(refresh: bool = False):
+    try:
+        from .intraday_swing_service import get_favorable_scripts
+        return get_favorable_scripts(refresh=refresh)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.get("/api/technical/{symbol}")
+def technical_analysis(symbol: str, mode: str = Query("swing", description="swing or intraday")):
+    try:
+        from .intraday_swing_service import get_full_technical_analysis
+        return get_full_technical_analysis(symbol=symbol, mode=mode)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @app.get("/api/system/engines")
 def system_engines():
     return {

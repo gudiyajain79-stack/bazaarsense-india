@@ -1,5 +1,6 @@
 import React, { Suspense, useEffect, useState } from 'react';
 import {
+  Activity,
   BarChart3,
   Camera,
   CandlestickChart,
@@ -29,6 +30,7 @@ import { ScreenshotTab } from './components/ScreenshotTab';
 const TopPicksTab = React.lazy(() => import('./components/TopPicksTab').then((m) => ({ default: m.TopPicksTab })));
 const AdvisorTab = React.lazy(() => import('./components/AdvisorTab').then((m) => ({ default: m.AdvisorTab })));
 const OptionsTab = React.lazy(() => import('./components/OptionsTab').then((m) => ({ default: m.OptionsTab })));
+const TechnicalTab = React.lazy(() => import('./components/TechnicalTab').then((m) => ({ default: m.TechnicalTab })));
 const PortfolioTab = React.lazy(() => import('./components/PortfolioTab').then((m) => ({ default: m.PortfolioTab })));
 const StockLabTab = React.lazy(() => import('./components/StockLabTab').then((m) => ({ default: m.StockLabTab })));
 const TradeJournalTab = React.lazy(() => import('./components/TradeJournalTab').then((m) => ({ default: m.TradeJournalTab })));
@@ -42,7 +44,7 @@ const TabFallback: React.FC = () => (
   </div>
 );
 
-type MainTab = 'scan' | 'picks' | 'ask' | 'options' | 'more';
+type MainTab = 'scan' | 'picks' | 'ask' | 'ta' | 'options' | 'more';
 type MoreSubTab = 'portfolio' | 'lab' | 'trade' | 'news' | 'comparison';
 
 export function App() {
@@ -184,6 +186,7 @@ export function App() {
   const mainNav: { id: MainTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'scan', label: 'Scan Screenshot', icon: Camera },
     { id: 'picks', label: 'Top 5 Picks', icon: Sparkles },
+    { id: 'ta', label: 'Tech & Intraday', icon: Activity },
     { id: 'ask', label: 'Ask Any Stock', icon: HelpCircle },
     { id: 'options', label: 'Options F&O', icon: Layers },
     { id: 'more', label: 'Portfolio & More', icon: Compass },
@@ -380,6 +383,14 @@ export function App() {
         {tab === 'ask' && (
           <AdvisorTab
             initialSymbol={advisorStock}
+            onSelectStockChart={openChart}
+            onQuickTrade={openTrade}
+          />
+        )}
+
+        {tab === 'ta' && (
+          <TechnicalTab
+            initialSymbol={selectedStock}
             onSelectStockChart={openChart}
             onQuickTrade={openTrade}
           />
