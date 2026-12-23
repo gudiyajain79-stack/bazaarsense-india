@@ -1,0 +1,1 @@
+import{A as e,N as t}from"./index-CIBh-BU2.js";import{ft as n}from"./CategoricalChart-DJ46i8ZJ.js";import{t as r}from"./CartesianChart-Cr1N2jkg.js";var i=t(e()),a=[`axis`],o=i.forwardRef((e,t)=>i.createElement(r,{chartName:`AreaChart`,defaultTooltipEventType:`axis`,validateTooltipEventTypes:a,tooltipPayloadSearcher:n,categoricalChartProps:e,ref:t}));export{o as t};

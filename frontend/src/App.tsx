@@ -11,6 +11,7 @@ import {
   Layers,
   Loader2,
   Newspaper,
+  PlugZap,
   RefreshCw,
   Scale,
   ShieldCheck,
@@ -40,6 +41,7 @@ const StockLabTab = React.lazy(() => import('./components/StockLabTab').then((m)
 const TradeJournalTab = React.lazy(() => import('./components/TradeJournalTab').then((m) => ({ default: m.TradeJournalTab })));
 const DailyPnLTab = React.lazy(() => import('./components/DailyPnLTab').then((m) => ({ default: m.DailyPnLTab })));
 const HelpModal = React.lazy(() => import('./components/HelpModal').then((m) => ({ default: m.HelpModal })));
+const BreezeModal = React.lazy(() => import('./components/BreezeModal').then((m) => ({ default: m.BreezeModal })));
 const NewsTab = React.lazy(() => import('./components/NewsTab').then((m) => ({ default: m.NewsTab })));
 const ComparisonTab = React.lazy(() => import('./components/ComparisonTab').then((m) => ({ default: m.ComparisonTab })));
 
@@ -69,10 +71,12 @@ export function App() {
   const [tickMs, setTickMs] = useState<number>(1000);
   const [liveTime, setLiveTime] = useState<string>('');
   const [wsConnected, setWsConnected] = useState<boolean>(false);
+  const [breezeLive, setBreezeLive] = useState<boolean>(false);
   const [profileId, setProfileId] = useState<string>(() => getDeviceProfileId());
   const [profileName, setProfileName] = useState<string>(() => getDeviceProfileName());
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
+  const [showBreeze, setShowBreeze] = useState(false);
   const [customProfileInput, setCustomProfileInput] = useState('');
   const lastSeqRef = React.useRef<number>(0);
 
@@ -104,6 +108,7 @@ export function App() {
 
   useEffect(() => {
     loadHeader();
+    api.breezeStatus().then((s) => setBreezeLive(Boolean(s?.connected))).catch(() => {});
     // Lazy-load heavy portfolio analytics only when user opens Portfolio & More (keeps initial load instant!)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -143,7 +148,10 @@ export function App() {
               setIndices(msg.indices);
             }
             if (msg.market) setMarketStatus(msg.market);
-            // Trigger clean portfolio refresh whenever upstream real NSE/Yahoo data advances
+            if (typeof msg.feedSource === 'string') {
+              setBreezeLive(msg.feedSource === 'Breeze Live');
+            }
+            // Trigger clean portfolio refresh whenever upstream real NSE/Yahoo/Breeze data advances
             if (typeof msg.seq === 'number' && msg.seq > lastSeqRef.current) {
               const first = lastSeqRef.current === 0;
               lastSeqRef.current = msg.seq;
@@ -323,6 +331,19 @@ export function App() {
                 )}
               </div>
               <button
+                onClick={() => setShowBreeze(true)}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border text-[10px] font-bold cursor-pointer transition ${
+                  breezeLive
+                    ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-300 hover:bg-emerald-500/25'
+                    : 'bg-amber-500/10 border-amber-500/35 text-amber-200 hover:bg-amber-500/20'
+                }`}
+                title="Connect ICICI Direct Breeze Trading API for real-time live NSE price updates"
+              >
+                <span className={`w-1.5 h-1.5 rounded-full ${breezeLive ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
+                <PlugZap className="w-3 h-3" />
+                {breezeLive ? 'Breeze Live' : 'Breeze API'}
+              </button>
+              <button
                 onClick={() => setShowHelp(true)}
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-sky-500/15 border border-sky-500/35 hover:bg-sky-500/25 text-sky-300 text-[10px] font-bold cursor-pointer"
                 title="Open Chart & Graph Reading Guide"
@@ -499,6 +520,16 @@ export function App() {
       {showHelp && (
         <Suspense fallback={null}>
           <HelpModal open={showHelp} onClose={() => setShowHelp(false)} />
+        </Suspense>
+      )}
+
+      {showBreeze && (
+        <Suspense fallback={null}>
+          <BreezeModal
+            open={showBreeze}
+            onClose={() => setShowBreeze(false)}
+            onStatusChange={(s) => setBreezeLive(Boolean(s?.connected))}
+          />
         </Suspense>
       )}
     </div>

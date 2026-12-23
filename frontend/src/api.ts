@@ -221,4 +221,26 @@ export const api = {
     const { data } = await http.delete<any>(`/options/position/${posId}`);
     return data;
   },
+  breezeStatus: async () => {
+    const { data } = await http.get<any>('/breeze/status');
+    return data;
+  },
+  breezeConnect: async (payload: {
+    api_key?: string;
+    api_secret?: string;
+    session_token?: string;
+    save_credentials?: boolean;
+    subscribe_symbols?: string[];
+  }) => {
+    const { data } = await http.post<any>('/breeze/connect', payload, { timeout: 30000 });
+    return data;
+  },
+  breezeDisconnect: async () => {
+    const { data } = await http.post<any>('/breeze/disconnect');
+    return data;
+  },
+  breezeSubscribe: async (symbols: string[]) => {
+    const { data } = await http.post<any>('/breeze/subscribe', { symbols });
+    return data;
+  },
 };

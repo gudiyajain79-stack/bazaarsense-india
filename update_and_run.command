@@ -12,7 +12,7 @@ if [ -d "$DIR/.git" ]; then
 fi
 
 # 2. Ensure Python dependencies are installed
-if ! python3 -c "import fastapi, uvicorn, numpy, pandas, scipy, sklearn, openpyxl, websockets, ta, backtrader" 2>/dev/null; then
+if ! python3 -c "import fastapi, uvicorn, numpy, pandas, scipy, sklearn, openpyxl, websockets, ta, backtrader, breeze_connect" 2>/dev/null; then
   echo "Installing Python dependencies..."
   python3 -m pip install --user -r "$DIR/backend/requirements.txt"
 fi

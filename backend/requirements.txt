@@ -14,3 +14,4 @@ pytesseract>=0.3.10
 financedatabase>=2.2.0
 backtrader>=1.9.78.123
 ta>=0.11.0
+breeze-connect>=1.0.58

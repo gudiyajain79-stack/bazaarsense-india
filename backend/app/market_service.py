@@ -278,6 +278,14 @@ def fetch_quotes_batch(symbols: List[str], use_cache: bool = True) -> Dict[str, 
 
     with _CACHE_LOCK:
         _save_disk_cache()
+
+    # Overlay real-time ICICI Direct Breeze ticks/quotes when connected
+    try:
+        from .breeze_service import is_breeze_live, overlay_breeze_quotes
+        if is_breeze_live():
+            results = overlay_breeze_quotes(unique, results)
+    except Exception:
+        pass
     return results
 
 
@@ -449,12 +457,29 @@ def fetch_indian_indices() -> List[dict]:
     qmap = fetch_quotes_batch(syms)
     # Enhance with official NSE India API if Yahoo missed any or for exact variation
     nse_live = _fetch_nse_official_indices()
+    breeze_live = {}
+    try:
+        from .breeze_service import get_live_tick, is_breeze_live
+        if is_breeze_live():
+            for sym in syms:
+                t = get_live_tick(sym)
+                if t and t.get("price", 0) > 0:
+                    breeze_live[sym] = t
+    except Exception:
+        pass
     out = []
     for b in BENCHMARK_INDICES:
         sym = b["symbol"]
         q = qmap.get(sym, {})
+        br = breeze_live.get(sym)
         nse = nse_live.get(sym)
-        if nse and nse["price"] > 0:
+        if br and br["price"] > 0:
+            price = br["price"]
+            prev = br["previousClose"] if br["previousClose"] > 0 else q.get("previousClose", price)
+            chg = br["change"]
+            pct = br["changePct"]
+            src = "Breeze Live"
+        elif nse and nse["price"] > 0:
             price = nse["price"]
             prev = nse["previousClose"]
             chg = nse["change"]
@@ -484,6 +509,16 @@ def fetch_indian_indices() -> List[dict]:
 def fetch_india_vix() -> float:
     global _VIX_CACHE
     now = time.time()
+    try:
+        from .breeze_service import get_live_tick, is_breeze_live
+        if is_breeze_live():
+            bt = get_live_tick("^INDIAVIX")
+            if bt and float(bt.get("price") or 0) > 1:
+                v = float(bt["price"])
+                _VIX_CACHE = (now, v)
+                return v
+    except Exception:
+        pass
     if (now - _VIX_CACHE[0]) < 90 and _VIX_CACHE[1] > 1:
         return _VIX_CACHE[1]
     try:

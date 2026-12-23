@@ -759,22 +759,98 @@ def options_delete_pos(pos_id: int):
         raise HTTPException(status_code=404, detail=str(exc))
 
 
-# --- Live WebSocket Stream (supports 100ms UI ticks backed by safe upstream NSE/Yahoo refresh) ---
-_LIVE_STATE: Dict = {"seq": 0, "indices": [], "market": None, "lastUpstreamTs": 0.0, "upstreamIntervalSec": 5.0}
+# --- ICICI Direct Breeze Trading API (Live Price Updates) ---
+
+class BreezeConnectRequest(BaseModel):
+    api_key: Optional[str] = None
+    api_secret: Optional[str] = None
+    session_token: Optional[str] = None
+    save_credentials: bool = True
+    subscribe_symbols: Optional[List[str]] = None
+
+
+class BreezeSubscribeRequest(BaseModel):
+    symbols: List[str]
+
+
+@app.get("/api/breeze/status")
+def breeze_status():
+    from .breeze_service import get_breeze_status
+    return get_breeze_status()
+
+
+@app.post("/api/breeze/connect")
+def breeze_connect(req: BreezeConnectRequest):
+    from .breeze_service import connect_breeze
+    # Also auto-include active portfolio holdings so holdings update live via WebSocket!
+    extra = list(req.subscribe_symbols or [])
+    try:
+        st = get_account_state()
+        extra.extend([h["symbol"] for h in (st.get("positions") or []) if h.get("symbol")])
+    except Exception:
+        pass
+    status = connect_breeze(
+        api_key=req.api_key,
+        api_secret=req.api_secret,
+        session_token=req.session_token,
+        save_credentials=req.save_credentials,
+        subscribe_symbols=extra,
+    )
+    if status.get("connected"):
+        try:
+            _LIVE_STATE["indices"] = fetch_indian_indices()
+            _LIVE_STATE["feedSource"] = "Breeze Live"
+            _LIVE_STATE["seq"] += 1
+        except Exception:
+            pass
+    return status
+
+
+@app.post("/api/breeze/disconnect")
+def breeze_disconnect():
+    from .breeze_service import disconnect_breeze
+    st = disconnect_breeze()
+    _LIVE_STATE["feedSource"] = "NSE/Yahoo"
+    return st
+
+
+@app.post("/api/breeze/subscribe")
+def breeze_subscribe(req: BreezeSubscribeRequest):
+    from .breeze_service import subscribe_symbols
+    return subscribe_symbols(req.symbols)
+
+
+# --- Live WebSocket Stream (1s ticks from Breeze Live when connected; safe NSE/Yahoo fallback) ---
+_LIVE_STATE: Dict = {
+    "seq": 0,
+    "indices": [],
+    "market": None,
+    "lastUpstreamTs": 0.0,
+    "upstreamIntervalSec": 5.0,
+    "feedSource": "NSE/Yahoo",
+}
 _POLLER_STARTED = False
 
 
 async def _upstream_market_poller():
-    """Safely syncs real NSE/Yahoo indices every 5s when market is open (30s when closed) to avoid 429 rate limits."""
+    """Streams Breeze Live ticks every 1s when connected, or safely syncs NSE/Yahoo every 8s (60s when closed)."""
+    from .breeze_service import is_breeze_live
     while True:
         try:
             status = get_india_market_status()
+            breeze_on = is_breeze_live()
             indices = await asyncio.to_thread(fetch_indian_indices)
             _LIVE_STATE["indices"] = indices
             _LIVE_STATE["market"] = status
+            _LIVE_STATE["feedSource"] = "Breeze Live" if breeze_on else "NSE/Yahoo"
             _LIVE_STATE["seq"] += 1
             _LIVE_STATE["lastUpstreamTs"] = time.time()
-            interval = 8.0 if status.get("is_open") else 60.0
+            if breeze_on and status.get("is_open"):
+                interval = 1.0
+            elif breeze_on:
+                interval = 5.0
+            else:
+                interval = 8.0 if status.get("is_open") else 60.0
             _LIVE_STATE["upstreamIntervalSec"] = interval
         except Exception:
             interval = 15.0
@@ -786,6 +862,8 @@ async def start_live_poller():
     global _POLLER_STARTED
     if not _POLLER_STARTED:
         _POLLER_STARTED = True
+        from .breeze_service import auto_connect_from_env
+        asyncio.create_task(asyncio.to_thread(auto_connect_from_env))
         asyncio.create_task(_upstream_market_poller())
 
 
@@ -798,6 +876,7 @@ def live_snapshot():
         "market": _LIVE_STATE["market"] or get_india_market_status(),
         "indices": _LIVE_STATE["indices"],
         "upstreamIntervalSec": _LIVE_STATE["upstreamIntervalSec"],
+        "feedSource": _LIVE_STATE.get("feedSource", "NSE/Yahoo"),
     }
 
 
@@ -815,6 +894,7 @@ async def ws_live(websocket: WebSocket, interval_ms: int = 100):
                 "indices": _LIVE_STATE["indices"],
                 "intervalMs": int(sleep_sec * 1000),
                 "upstreamIntervalSec": _LIVE_STATE["upstreamIntervalSec"],
+                "feedSource": _LIVE_STATE.get("feedSource", "NSE/Yahoo"),
             }
             await websocket.send_json(payload)
             await asyncio.sleep(sleep_sec)
