@@ -18,6 +18,23 @@ _FAV_LOCK = threading.Lock()
 _FAV_CACHE: tuple = (0.0, None)
 FAV_TTL_SECONDS = 300  # 5 min cache
 
+
+def _to_native(obj):
+    if isinstance(obj, np.bool_):
+        return bool(obj)
+    if isinstance(obj, np.integer):
+        return int(obj)
+    if isinstance(obj, np.floating):
+        val = float(obj)
+        return None if (math.isnan(val) or math.isinf(val)) else val
+    if isinstance(obj, float):
+        return None if (math.isnan(obj) or math.isinf(obj)) else obj
+    if isinstance(obj, dict):
+        return {k: _to_native(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_to_native(v) for v in obj]
+    return obj
+
 # High-liquidity Indian intraday & swing universe (tight spreads, high daily volume on NSE)
 LIQUID_TRADING_SCRIPS = [
     "RELIANCE.NS", "TCS.NS", "INFY.NS", "HDFCBANK.NS", "ICICIBANK.NS", "SBIN.NS",
@@ -222,7 +239,7 @@ def get_full_technical_analysis(symbol: str, mode: str = "swing") -> dict:
     rr = round(abs(t1 - cmp_p) / max(abs(cmp_p - sl), 1e-6), 2)
 
     info = get_symbol_meta(sym)
-    return {
+    return _to_native({
         "symbol": sym,
         "short": info["short"],
         "name": meta.get("shortName") or info["name"],
@@ -258,7 +275,7 @@ def get_full_technical_analysis(symbol: str, mode: str = "swing") -> dict:
         "supportResistance": sr,
         "patterns": patterns[-6:],
         "updatedAt": datetime.now(IST).strftime("%d %b %Y, %H:%M:%S IST"),
-    }
+    })
 
 
 def get_favorable_scripts(refresh: bool = False) -> dict:
@@ -378,7 +395,7 @@ def get_favorable_scripts(refresh: bool = False) -> dict:
     intraday_cands.sort(key=lambda x: x["score"], reverse=True)
     swing_cands.sort(key=lambda x: x["score"], reverse=True)
 
-    payload = {
+    payload = _to_native({
         "updatedAt": datetime.now(IST).strftime("%d %b %Y, %H:%M:%S IST"),
         "indiaVix": round(vix, 2),
         "scannedCount": len(closes_map),
@@ -387,7 +404,7 @@ def get_favorable_scripts(refresh: bool = False) -> dict:
         "topSwing": swing_cands[0] if swing_cands else None,
         "swingPicks": swing_cands[:6],
         "intradayShorts": [x for x in intraday_cands if x["direction"] == "SHORT"][:4],
-    }
+    })
 
     with _FAV_LOCK:
         _FAV_CACHE = (now, payload)
