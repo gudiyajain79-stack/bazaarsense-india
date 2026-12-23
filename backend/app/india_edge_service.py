@@ -274,54 +274,14 @@ def get_india_edge_pulse(refresh: bool = False) -> dict:
         })
     sectors.sort(key=lambda x: x["rsVsNifty1m"], reverse=True)
 
-    # 3. Market Breadth (reuses fast 1y batch closes of 28 liquid NSE leaders)
-    closes_map = fetch_closes_batch(LIQUID_TRADING_SCRIPS, range_str="1y")
-    adv = dec = unch = above20 = above50 = above200 = near_hi = oversold = total = 0
-    for sym, bd in closes_map.items():
-        cs = bd.get("closes") or []
-        if len(cs) < 55:
-            continue
-        arr = np.array(cs, dtype=float)
-        p = float(bd["price"])
-        prev = float(bd["prevClose"])
-        total += 1
-        chg = (p - prev) / max(prev, 1e-6) * 100.0
-        if chg > 0.08:
-            adv += 1
-        elif chg < -0.08:
-            dec += 1
-        else:
-            unch += 1
-        if p >= float(arr[-20:].mean()):
-            above20 += 1
-        if p >= float(arr[-50:].mean()):
-            above50 += 1
-        if p >= float(arr[-min(len(arr), 200):].mean()):
-            above200 += 1
-        if p >= float(arr.max()) * 0.90:
-            near_hi += 1
-        # RSI14
-        diffs = np.diff(arr[-35:])
-        g = float(np.where(diffs > 0, diffs, 0.0)[-14:].mean())
-        l = float(np.where(diffs < 0, -diffs, 0.0)[-14:].mean())
-        rsi = 100.0 if l < 1e-9 else (100.0 - 100.0 / (1.0 + g / l))
-        if rsi < 35.0:
-            oversold += 1
-
-    pct20 = round(above20 / max(total, 1) * 100.0, 1)
-    pct50 = round(above50 / max(total, 1) * 100.0, 1)
-    pct200 = round(above200 / max(total, 1) * 100.0, 1)
-    ad_ratio = round(adv / max(dec, 1), 2)
-    if pct50 >= 65 and ad_ratio >= 1.4:
-        b_regime = "STRONG RISK-ON"
-    elif pct50 >= 50:
-        b_regime = "HEALTHY UPTREND"
-    elif pct50 >= 35:
-        b_regime = "SELECTIVE / CHOPPY"
-    elif pct50 >= 20:
-        b_regime = "DISTRIBUTION / WEAK"
-    else:
-        b_regime = "CAPITULATION ZONE"
+    # 3. Full NIFTY 500 Market Breadth (+ Large/Mid/Small Cap breakdown)
+    from .nifty500_scanner import scan_nifty500_all_categories
+    n500_scan = scan_nifty500_all_categories(force_refresh=refresh)
+    mb = n500_scan.get("breadth") or {
+        "universeSize": 0, "advancing": 0, "declining": 0, "unchanged": 0, "adRatio": 1.0,
+        "pctAboveSma20": 0.0, "pctAboveSma50": 0.0, "pctAboveSma200": 0.0,
+        "pctNear52wHigh": 0.0, "pctOversoldRsi": 0.0, "regime": "NO DATA",
+    }
 
     payload = _to_native({
         "updatedAt": datetime.now(IST).strftime("%d %b %Y, %H:%M:%S IST"),
@@ -333,21 +293,11 @@ def get_india_edge_pulse(refresh: bool = False) -> dict:
             "nifty1m": round(n_1m, 2),
             "alerts": cue_alerts,
         },
+        "marketTrend": n500_scan.get("marketTrend"),
         "globalCues": cues,
         "sectorRotation": sectors,
-        "marketBreadth": {
-            "universeSize": total,
-            "advancing": adv,
-            "declining": dec,
-            "unchanged": unch,
-            "adRatio": ad_ratio,
-            "pctAboveSma20": pct20,
-            "pctAboveSma50": pct50,
-            "pctAboveSma200": pct200,
-            "pctNear52wHigh": round(near_hi / max(total, 1) * 100.0, 1),
-            "pctOversoldRsi": round(oversold / max(total, 1) * 100.0, 1),
-            "regime": b_regime,
-        },
+        "marketBreadth": mb,
+        "capBreadth": n500_scan.get("capBreadth", []),
         "guardrails": INDIA_GUARDRAILS,
         "macroCalendar": MACRO_CHECKLIST,
     })

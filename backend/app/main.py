@@ -186,11 +186,14 @@ def market_overview():
     qmap = fetch_quotes_batch(ref_syms)
     movers = [qmap[s] for s in ref_syms if s in qmap]
     uni_count = len(load_full_nse_universe())
+    from .universe_service import load_nifty500_universe
+    n500_count = len(load_nifty500_universe())
     res = {
         "status": status,
         "indices": indices,
         "watchlist": movers,
         "universeCount": uni_count,
+        "nifty500Count": n500_count,
     }
     _OV_CACHE = (now, res)
     return res
@@ -201,18 +204,64 @@ def stocks_universe(
     q: str = Query("", description="Search across all 2,600+ NSE listed stocks"),
     series: str = Query("EQ", description="EQ, BE, ALL"),
     sector: str = Query("ALL"),
-    limit: int = Query(50, ge=1, le=200),
+    cap: str = Query("ALL", description="Large Cap, Mid Cap, Small Cap, ALL"),
+    nifty500: bool = Query(False, description="Restrict to official NIFTY 500 constituents"),
+    limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
     refresh: bool = False,
 ):
-    return query_nse_universe(q=q, series=series, sector=sector, limit=limit, offset=offset, refresh=refresh)
+    return query_nse_universe(q=q, series=series, sector=sector, limit=limit, offset=offset, refresh=refresh, nifty500=nifty500, cap=cap)
 
 
 @app.get("/api/picks/top5")
-def picks_top5(top_n: int = Query(5, ge=3, le=10), refresh: bool = False):
+def picks_top5(top_n: int = Query(6, ge=3, le=20), refresh: bool = False):
     try:
         api_keys = get_api_keys()
         return get_top_picks(top_n=top_n, refresh=refresh, api_keys=api_keys)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.get("/api/picks/nifty500")
+def picks_nifty500(
+    refresh: bool = False,
+    category: str = Query("overall", description="overall, largeCap, midCap, smallCap, momentum, pullback, swing, intraday, intradayLongs, intradayShorts, longTerm, defensive, avoid"),
+    cap: str = Query("ALL"),
+    sector: str = Query("ALL"),
+    q: str = Query(""),
+    limit: int = Query(500, ge=1, le=500),
+):
+    try:
+        from .nifty500_scanner import scan_nifty500_all_categories
+        scan = scan_nifty500_all_categories(force_refresh=refresh)
+        rows = scan.get("allScanned", [])
+        if cap and cap.upper() != "ALL":
+            rows = [r for r in rows if (r.get("capCategory") or "").lower() == cap.strip().lower()]
+        if sector and sector.upper() != "ALL":
+            rows = [r for r in rows if sector.strip().lower() in (r.get("sector") or "").lower()]
+        if q.strip():
+            ql = q.strip().upper()
+            rows = [r for r in rows if ql in r["short"] or ql in r["name"].upper() or ql in r.get("sector", "").upper()]
+        return {
+            "updatedAt": scan["updatedAt"],
+            "scanDurationSec": scan.get("scanDurationSec"),
+            "indiaVix": scan["indiaVix"],
+            "universeSource": scan.get("universeSource"),
+            "totalUniverse": scan.get("totalUniverse", 500),
+            "scannedCount": scan["scannedCount"],
+            "signalCounts": scan.get("signalCounts", {}),
+            "marketTrend": scan.get("marketTrend"),
+            "breadth": scan.get("breadth"),
+            "capBreadth": scan.get("capBreadth", []),
+            "sectorSummary": scan.get("sectorSummary", []),
+            "selectedCategory": category,
+            "categoryPicks": scan["categories"].get(category, scan["categories"]["overall"]),
+            "categories": scan["categories"],
+            "bySector": scan.get("bySector", {}),
+            "matched": len(rows),
+            "allScanned": rows[:limit],
+            "methodology": scan["methodology"],
+        }
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 

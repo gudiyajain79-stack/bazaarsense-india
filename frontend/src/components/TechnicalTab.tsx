@@ -98,10 +98,10 @@ export const TechnicalTab: React.FC<Props> = ({ initialSymbol = 'RELIANCE.NS', o
         <div>
           <h2 className="text-lg font-extrabold text-white flex items-center gap-2">
             <Activity className="w-5 h-5 text-cyan-400" />
-            Technical Analysis &amp; Most Favorable Intraday / Swing Scrips
+            NIFTY 500 Technical Analysis &amp; Best Intraday / Swing Scrips
           </h2>
           <p className="text-xs text-slate-300 mt-0.5">
-            Fast NSE scanner ranking today&apos;s best <strong>Intraday (MIS)</strong> &amp; <strong>Swing (5–15D CNC)</strong> setups + VWAP, Opening Range, Pivots, Camarilla, Fibonacci &amp; MA/Oscillator scorecard.
+            Full <strong>NIFTY 500</strong> scanner ranking today&apos;s best <strong>Intraday (MIS)</strong> &amp; <strong>Swing (5–15D CNC)</strong> setups across Large/Mid/Small Cap + VWAP, Opening Range, Pivots, Camarilla &amp; Fibonacci.
           </p>
         </div>
 
@@ -129,15 +129,28 @@ export const TechnicalTab: React.FC<Props> = ({ initialSymbol = 'RELIANCE.NS', o
       {view === 'best' && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-            <span className="text-xs text-slate-400">
-              {favData ? `Scanned ${favData.scannedCount} high-liquidity NSE scrips · India VIX ${favData.indiaVix} · Updated ${favData.updatedAt}` : 'Scanning live NSE liquidity & momentum…'}
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-slate-400">
+                {favData ? `Scanned ${favData.scannedCount} NIFTY 500 stocks · India VIX ${favData.indiaVix} · Updated ${favData.updatedAt}` : 'Scanning all 500 NIFTY 500 stocks…'}
+              </span>
+              {favData?.marketTrend?.label && (
+                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                  favData.marketTrend.color === 'bull'
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                    : favData.marketTrend.color === 'bear'
+                    ? 'bg-rose-500/15 text-rose-300 border-rose-500/35'
+                    : 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                }`}>
+                  {favData.marketTrend.label}
+                </span>
+              )}
+            </div>
             <button
               onClick={() => loadFav(true)}
               disabled={favLoading}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white cursor-pointer"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${favLoading ? 'animate-spin' : ''}`} /> Rescan
+              <RefreshCw className={`w-3.5 h-3.5 ${favLoading ? 'animate-spin' : ''}`} /> Rescan 500
             </button>
           </div>
 
@@ -146,12 +159,47 @@ export const TechnicalTab: React.FC<Props> = ({ initialSymbol = 'RELIANCE.NS', o
           {favLoading && (
             <div className="bg-[#0e1626] border border-slate-800 rounded-2xl p-14 flex flex-col items-center gap-2 text-slate-400">
               <Loader2 className="w-7 h-7 animate-spin text-cyan-400" />
-              <p className="text-sm text-white">Finding most favorable Intraday &amp; Swing scrips…</p>
+              <p className="text-sm text-white">Scanning all 500 NIFTY 500 stocks for Intraday &amp; Swing leaders…</p>
             </div>
           )}
 
           {favData && !favLoading && (
             <>
+              {/* Cap-wise Best Picks Strip */}
+              {Array.isArray(favData.capBreakdown) && favData.capBreakdown.length > 0 && (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  {favData.capBreakdown.map((cb: any) => (
+                    <div key={cb.cap} className="bg-[#0e1626] border border-slate-800 rounded-2xl p-3.5 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-extrabold text-white">{cb.cap}</span>
+                        <span className="text-[10px] font-mono text-slate-400">{cb.count} stocks</span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 text-[11px]">
+                        <button
+                          onClick={() => openTaFor(cb.bestIntraday.symbol, 'intraday')}
+                          className="text-left bg-slate-900/80 hover:bg-slate-800 border border-amber-500/25 rounded-xl p-2 cursor-pointer"
+                        >
+                          <p className="text-[9px] uppercase text-amber-300 font-bold">Best Intraday</p>
+                          <p className="font-bold text-white truncate">{cb.bestIntraday.short}</p>
+                          <p className={`text-[10px] font-mono ${cb.bestIntraday.direction === 'BUY' ? 'text-emerald-300' : 'text-rose-300'}`}>
+                            {cb.bestIntraday.direction} · ATR {cb.bestIntraday.atrPct}%
+                          </p>
+                        </button>
+                        <button
+                          onClick={() => openTaFor(cb.bestSwing.symbol, 'swing')}
+                          className="text-left bg-slate-900/80 hover:bg-slate-800 border border-emerald-500/25 rounded-xl p-2 cursor-pointer"
+                        >
+                          <p className="text-[9px] uppercase text-emerald-300 font-bold">Best Swing</p>
+                          <p className="font-bold text-white truncate">{cb.bestSwing.short}</p>
+                          <p className="text-[10px] font-mono text-emerald-300">
+                            {formatPct(cb.bestSwing.upsidePct, 1)} · 1:{cb.bestSwing.riskReward}
+                          </p>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
               {/* #1 Hero Cards Side by Side */}
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 {favData.topIntraday && (
@@ -233,11 +281,11 @@ export const TechnicalTab: React.FC<Props> = ({ initialSymbol = 'RELIANCE.NS', o
                 )}
               </div>
 
-              {/* Tables: Intraday Top 6 & Swing Top 6 */}
+              {/* Tables: Intraday Top 10 & Swing Top 10 */}
               <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
                 <div className="bg-[#0e1626] border border-slate-800 rounded-2xl overflow-hidden">
                   <div className="p-3.5 border-b border-slate-800 text-sm font-bold text-amber-300 flex items-center gap-2">
-                    <Flame className="w-4 h-4" /> Top 6 Intraday Scrips (MIS)
+                    <Flame className="w-4 h-4" /> Top {favData.intradayPicks?.length || 10} Intraday Scrips (MIS)
                   </div>
                   <div className="overflow-x-auto">
                     <table className="w-full text-xs font-mono">
@@ -255,7 +303,10 @@ export const TechnicalTab: React.FC<Props> = ({ initialSymbol = 'RELIANCE.NS', o
                       <tbody className="divide-y divide-slate-800/60">
                         {favData.intradayPicks.map((s: any) => (
                           <tr key={s.symbol} className="hover:bg-slate-800/35">
-                            <td className="px-3 py-2 font-sans font-semibold text-white">{s.short} <span className="text-[10px] font-mono text-slate-400">{formatPct(s.dayChangePct, 1)}</span></td>
+                            <td className="px-3 py-2 font-sans font-semibold text-white">
+                              {s.short} <span className="text-[10px] font-mono text-slate-400">{formatPct(s.dayChangePct, 1)}</span>
+                              {s.capCategory && <div className="text-[9px] text-slate-500 font-normal">{s.capCategory}</div>}
+                            </td>
                             <td className="px-2 py-2 text-center"><span className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${s.direction === 'BUY' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'}`}>{s.direction}</span></td>
                             <td className="px-2 py-2 text-right text-white">{formatINR(s.entry, 0)}</td>
                             <td className="px-2 py-2 text-right text-emerald-300">{formatINR(s.target1, 0)}</td>
@@ -271,7 +322,7 @@ export const TechnicalTab: React.FC<Props> = ({ initialSymbol = 'RELIANCE.NS', o
 
                 <div className="bg-[#0e1626] border border-slate-800 rounded-2xl overflow-hidden">
                   <div className="p-3.5 border-b border-slate-800 text-sm font-bold text-emerald-300 flex items-center gap-2">
-                    <TrendingUp className="w-4 h-4" /> Top 6 Swing Trade Scrips (5–15 Days)
+                    <TrendingUp className="w-4 h-4" /> Top {favData.swingPicks?.length || 10} Swing Trade Scrips (5–15 Days)
                   </div>
                   <div className="overflow-x-auto">
                     <table className="w-full text-xs font-mono">
@@ -289,7 +340,10 @@ export const TechnicalTab: React.FC<Props> = ({ initialSymbol = 'RELIANCE.NS', o
                       <tbody className="divide-y divide-slate-800/60">
                         {favData.swingPicks.map((s: any) => (
                           <tr key={s.symbol} className="hover:bg-slate-800/35">
-                            <td className="px-3 py-2 font-sans font-semibold text-white">{s.short}</td>
+                            <td className="px-3 py-2 font-sans font-semibold text-white">
+                              {s.short}
+                              {s.capCategory && <div className="text-[9px] text-slate-500 font-normal">{s.capCategory}</div>}
+                            </td>
                             <td className="px-2 py-2 font-sans text-[10px] text-sky-300">{s.setupType}</td>
                             <td className="px-2 py-2 text-right text-white">{formatINR(s.buyZoneLow, 0)}–{formatINR(s.buyZoneHigh, 0)}</td>
                             <td className="px-2 py-2 text-right text-emerald-300">{formatINR(s.target1, 0)}</td>
@@ -303,6 +357,33 @@ export const TechnicalTab: React.FC<Props> = ({ initialSymbol = 'RELIANCE.NS', o
                   </div>
                 </div>
               </div>
+
+              {/* Intraday Shorts Watchlist */}
+              {Array.isArray(favData.intradayShorts) && favData.intradayShorts.length > 0 && (
+                <div className="bg-[#0e1626] border border-rose-500/25 rounded-2xl p-4 space-y-2.5">
+                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-rose-300 flex items-center gap-1.5">
+                    <TrendingDown className="w-4 h-4" /> Top Intraday Short Candidates (Bearish Momentum · MIS Only)
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                    {favData.intradayShorts.slice(0, 8).map((s: any) => (
+                      <button
+                        key={s.symbol}
+                        onClick={() => openTaFor(s.symbol, 'intraday')}
+                        className="text-left bg-slate-900/75 hover:bg-slate-800 border border-slate-800 hover:border-rose-500/35 rounded-xl p-2.5 cursor-pointer"
+                      >
+                        <div className="flex items-center justify-between text-xs font-bold text-white">
+                          <span>{s.short}</span>
+                          <span className="text-rose-400 font-mono text-[10px]">{formatPct(s.dayChangePct, 1)}</span>
+                        </div>
+                        <p className="text-[10px] text-slate-400">{s.capCategory} · ATR {s.atrPct}%</p>
+                        <p className="text-[10px] font-mono text-slate-200 mt-1">
+                          Short {formatINR(s.entry, 0)} · T1 {formatINR(s.target1, 0)} · SL {formatINR(s.stopLoss, 0)}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </>
           )}
         </div>

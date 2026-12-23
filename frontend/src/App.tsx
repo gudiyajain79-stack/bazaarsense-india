@@ -192,7 +192,7 @@ export function App() {
 
   const mainNav: { id: MainTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
     { id: 'scan', label: 'Scan Screenshot', icon: Camera },
-    { id: 'picks', label: 'Top 5 Picks', icon: Sparkles },
+    { id: 'picks', label: 'Nifty 500 Picks', icon: Sparkles },
     { id: 'ta', label: 'Tech & Intraday', icon: Activity },
     { id: 'edge', label: 'India Edge', icon: ShieldCheck },
     { id: 'ask', label: 'Ask Any Stock', icon: HelpCircle },
@@ -223,10 +223,10 @@ export function App() {
                 <h1 className="text-base font-extrabold tracking-tight text-white flex items-center gap-2">
                   BazaarSense
                   <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-orange-500/15 border border-orange-500/35 text-orange-300">
-                    INDIA · {universeCount.toLocaleString('en-IN')} NSE
+                    NIFTY 500 · {universeCount.toLocaleString('en-IN')} NSE
                   </span>
                 </h1>
-                <p className="text-[11px] text-slate-400 hidden sm:block">Simple Sell/Hold Scanner, Top 5 Picks &amp; Live Portfolio Analysis</p>
+                <p className="text-[11px] text-slate-400 hidden sm:block">NIFTY 500 All-Category Trend Suggestions, Scanner &amp; Portfolio Intelligence</p>
               </div>
             </div>
 

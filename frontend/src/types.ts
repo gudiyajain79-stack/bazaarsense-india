@@ -365,14 +365,119 @@ export interface PositionSizing {
   estimatedBuyCharges: number;
 }
 
+export interface MarketTrendInfo {
+  id: string;
+  label: string;
+  color: 'bull' | 'wait' | 'bear';
+  score: number;
+  indiaVix: number;
+  niftyPrice: number;
+  nifty1dPct: number;
+  nifty5dPct: number;
+  nifty20dPct: number;
+  nifty63dPct: number;
+  niftyVsSma20: string;
+  niftyVsSma50: string;
+  niftyVsSma200: string;
+  posture: string;
+  guidance: string;
+  weights: Record<string, number>;
+  favoredCategories: string[];
+  breadthPctAbove20: number;
+  breadthPctAbove50: number;
+  breadthPctAbove200: number;
+  adRatio: number;
+}
+
+export interface MarketBreadthInfo {
+  universeSize: number;
+  advancing: number;
+  declining: number;
+  unchanged: number;
+  adRatio: number;
+  pctAboveSma20: number;
+  pctAboveSma50: number;
+  pctAboveSma200: number;
+  pctNear52wHigh: number;
+  pctOversoldRsi: number;
+  pctOverboughtRsi?: number;
+  avgRet1d?: number;
+  avgRet5d?: number;
+  avgRet20d?: number;
+  avgRet63d?: number;
+  regime: string;
+}
+
+export interface CapBreadthItem extends MarketBreadthInfo {
+  cap: string;
+  indexLabel: string;
+  rsVsNifty20d: number;
+  topPickSymbol?: string | null;
+  topPickShort?: string | null;
+}
+
+export interface SectorTopPick {
+  symbol: string;
+  short: string;
+  name: string;
+  capCategory: string;
+  currentPrice: number;
+  changePct: number;
+  ret20dPct: number;
+  rsi14: number;
+  decision: string;
+  shortAnswer: string;
+  rankScore: number;
+  idealBuy: number;
+  target1: number;
+  stopLoss: number;
+  riskReward: number;
+  trendLabel: string;
+}
+
+export interface SectorSummaryItem {
+  sector: string;
+  count: number;
+  avgRet1d: number;
+  avgRet5d: number;
+  avgRet20d: number;
+  avgRet63d: number;
+  pctAboveSma50: number;
+  pctAboveSma200: number;
+  adRatio: number;
+  advancing: number;
+  declining: number;
+  rsVsNifty20d: number;
+  rsMom5d: number;
+  quadrant: 'LEADING' | 'IMPROVING' | 'WEAKENING' | 'LAGGING';
+  topPicks: SectorTopPick[];
+}
+
 export interface PickItem {
   symbol: string;
   short: string;
   name: string;
   sector: string;
+  industry?: string;
+  indexBucket?: string;
+  capCategory?: string;
   exchange: string;
   currentPrice: number;
   changePct: number;
+  ret5dPct?: number;
+  ret20dPct?: number;
+  ret63dPct?: number;
+  ret126dPct?: number;
+  ret252dPct?: number;
+  rs20d?: number;
+  rs63d?: number;
+  atrPct?: number;
+  volAnnPct?: number;
+  maxDrawdown1yPct?: number;
+  distFrom52wHighPct?: number;
+  pos52wPct?: number;
+  trendLabel?: string;
+  setupType?: string;
   ensembleScore: number;
   confidencePct: number;
   agreementPct: number;
@@ -403,6 +508,17 @@ export interface PickItem {
   upsideT2Pct: number;
   riskPct: number;
   riskReward: number;
+  intradayDirection?: 'BUY' | 'SHORT';
+  intradayStopLoss?: number;
+  intradayTarget1?: number;
+  intradayTarget2?: number;
+  intradayRR?: number;
+  momentumScore?: number;
+  pullbackScore?: number;
+  swingScore?: number;
+  intradayScore?: number;
+  longTermScore?: number;
+  defensiveScore?: number;
   whenToBuy: string;
   timingConditions: string[];
   positionSizing: PositionSizing;
@@ -411,10 +527,36 @@ export interface PickItem {
   rankScore: number;
 }
 
+export interface Nifty500Categories {
+  overall: PickItem[];
+  largeCap: PickItem[];
+  midCap: PickItem[];
+  smallCap: PickItem[];
+  momentum: PickItem[];
+  pullback: PickItem[];
+  swing: PickItem[];
+  intraday: PickItem[];
+  intradayLongs?: PickItem[];
+  intradayShorts?: PickItem[];
+  longTerm: PickItem[];
+  defensive: PickItem[];
+  avoid: PickItem[];
+}
+
 export interface TopPicksResponse {
   updatedAt: string;
+  scanDurationSec?: number;
   indiaVix: number;
+  universeSource?: string;
+  totalUniverse?: number;
   scannedCount: number;
+  signalCounts?: { buy: number; wait: number; avoid: number };
+  marketTrend?: MarketTrendInfo;
+  breadth?: MarketBreadthInfo;
+  capBreadth?: CapBreadthItem[];
+  sectorSummary?: SectorSummaryItem[];
+  categories?: Nifty500Categories;
+  bySector?: Record<string, SectorTopPick[]>;
   topPicks: PickItem[];
   avoidWatch: PickItem[];
   allScanned: PickItem[];
@@ -426,6 +568,10 @@ export interface AdvisorResponse {
   short: string;
   name: string;
   sector: string;
+  industry?: string;
+  isNifty500?: boolean;
+  indexBucket?: string;
+  capCategory?: string;
   exchange: string;
   isin: string;
   series: string;
@@ -472,6 +618,7 @@ export interface AdvisorResponse {
     symbol: string;
     short: string;
     name: string;
+    capCategory?: string;
     currentPrice: number;
     decision: string;
     idealBuy: number;

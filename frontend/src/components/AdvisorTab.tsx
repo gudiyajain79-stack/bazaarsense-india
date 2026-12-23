@@ -223,6 +223,11 @@ export const AdvisorTab: React.FC<Props> = ({ initialSymbol = 'ICICIBANK.NS', on
                   <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-900/90 text-slate-300 border border-slate-700">
                     {advice.short} · {advice.exchange} ({advice.series})
                   </span>
+                  {advice.isNifty500 && advice.capCategory && (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-500/40 text-indigo-200">
+                      {advice.indexBucket || 'NIFTY 500'} · {advice.capCategory}
+                    </span>
+                  )}
                   {advice.isin && <span className="text-[10px] font-mono text-slate-400">ISIN: {advice.isin}</span>}
                   <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-900/70 border border-slate-700 text-slate-300">
                     {advice.sector}
@@ -372,7 +377,7 @@ export const AdvisorTab: React.FC<Props> = ({ initialSymbol = 'ICICIBANK.NS', on
           {advice.betterAlternatives.length > 0 && (
             <div className="bg-[#0e1626] border border-emerald-500/25 rounded-2xl p-4">
               <h3 className="text-sm font-semibold text-white flex items-center gap-2 mb-3">
-                <Sparkles className="w-4 h-4 text-emerald-400" /> Better-Ranked Alternatives Right Now (from Top 5 Picks)
+                <Sparkles className="w-4 h-4 text-emerald-400" /> Better-Ranked Alternatives Right Now (from NIFTY 500 Picks)
               </h3>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 {advice.betterAlternatives.map((alt) => (
@@ -381,11 +386,13 @@ export const AdvisorTab: React.FC<Props> = ({ initialSymbol = 'ICICIBANK.NS', on
                     onClick={() => setSymbol(alt.symbol)}
                     className="text-left bg-slate-900/70 hover:bg-slate-800 border border-slate-800 hover:border-emerald-500/40 rounded-xl p-3 transition cursor-pointer"
                   >
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-1">
                       <span className="font-bold text-white text-xs">{alt.short}</span>
                       <span className="text-[10px] text-emerald-300 font-semibold">{alt.decision}</span>
                     </div>
-                    <p className="text-[10px] text-slate-400 truncate">{alt.name}</p>
+                    <p className="text-[10px] text-slate-400 truncate">
+                      {alt.capCategory ? `${alt.capCategory} · ` : ''}{alt.name}
+                    </p>
                     <p className="text-[11px] font-mono text-slate-200 mt-1.5">
                       Buy {formatINR(alt.idealBuy, 0)} · T1 {formatINR(alt.target1, 0)} · SL {formatINR(alt.stopLoss, 0)} (1:{alt.riskReward})
                     </p>

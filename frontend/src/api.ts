@@ -114,8 +114,12 @@ export const api = {
     const { data } = await http.get<UniverseResponse>('/stocks/universe', { params });
     return data;
   },
-  topPicks: async (top_n = 5, refresh = false) => {
-    const { data } = await http.get<TopPicksResponse>('/picks/top5', { params: { top_n, refresh } });
+  topPicks: async (top_n = 6, refresh = false) => {
+    const { data } = await http.get<TopPicksResponse>('/picks/top5', { params: { top_n, refresh }, timeout: 60000 });
+    return data;
+  },
+  nifty500Picks: async (params?: { refresh?: boolean; category?: string; cap?: string; sector?: string; q?: string; limit?: number }) => {
+    const { data } = await http.get<TopPicksResponse>('/picks/nifty500', { params, timeout: 60000 });
     return data;
   },
   adviseStock: async (symbol: string, capital = 100000, risk_pct = 1.5) => {

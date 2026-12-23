@@ -280,10 +280,10 @@ def get_full_technical_analysis(symbol: str, mode: str = "swing") -> dict:
 
 def get_favorable_scripts(refresh: bool = False) -> dict:
     """
-    Fast batch scanner returning:
-      - Most Favorable Intraday Scrip (#1) + Top 5 Intraday Long & Short picks
-      - Most Favorable Swing Scrip (#1) + Top 5 Swing picks
-    Uses v7/spark batch (2 HTTP calls!) + 15m chart scan on top finalists.
+    Full NIFTY 500 Intraday & Swing scanner adapted to the current market trend:
+      - Most Favorable Intraday Scrip (#1) + Top 8 Longs & Top 8 Shorts
+      - Most Favorable Swing Scrip (#1) + Top 10 Swing setups
+      - Cap-wise best picks (Large Cap, Mid Cap, Small Cap)
     """
     global _FAV_CACHE
     now = time.time()
@@ -291,119 +291,112 @@ def get_favorable_scripts(refresh: bool = False) -> dict:
         if not refresh and _FAV_CACHE[1] is not None and (now - _FAV_CACHE[0]) < FAV_TTL_SECONDS:
             return _FAV_CACHE[1]
 
-    vix = fetch_india_vix()
-    qmap = fetch_quotes_batch(LIQUID_TRADING_SCRIPS)
-    closes_map = fetch_closes_batch(LIQUID_TRADING_SCRIPS, range_str="1y")
+    from .nifty500_scanner import scan_nifty500_all_categories
 
-    intraday_cands: List[dict] = []
-    swing_cands: List[dict] = []
+    scan = scan_nifty500_all_categories(force_refresh=refresh)
+    all_items = scan.get("allScanned") or []
+    trend = scan.get("marketTrend") or {}
 
-    for sym, bdata in closes_map.items():
-        cs = bdata.get("closes") or []
-        if len(cs) < 55:
+    def _to_intraday_row(x: dict) -> dict:
+        d = x.get("intradayDirection", "BUY")
+        return {
+            "symbol": x["symbol"],
+            "short": x["short"],
+            "name": x["name"],
+            "sector": x["sector"],
+            "capCategory": x.get("capCategory", ""),
+            "indexBucket": x.get("indexBucket", ""),
+            "currentPrice": x["currentPrice"],
+            "dayChangePct": x["changePct"],
+            "ret5dPct": x["ret5dPct"],
+            "atrPct": x["atrPct"],
+            "rsi14": x["rsi14"],
+            "direction": d,
+            "score": x["intradayScore"],
+            "entry": x["currentPrice"],
+            "stopLoss": x["intradayStopLoss"],
+            "target1": x["intradayTarget1"],
+            "target2": x["intradayTarget2"],
+            "riskReward": x["intradayRR"],
+            "trendLabel": x["trendLabel"],
+            "reason": (
+                f"{'Bullish intraday momentum' if d == 'BUY' else 'Bearish momentum short'} · "
+                f"{x.get('capCategory', '')} · ATR {x['atrPct']:.2f}% · {x['trendLabel']} · Square off by 15:15 IST"
+            ),
+        }
+
+    def _to_swing_row(x: dict) -> dict:
+        return {
+            "symbol": x["symbol"],
+            "short": x["short"],
+            "name": x["name"],
+            "sector": x["sector"],
+            "capCategory": x.get("capCategory", ""),
+            "indexBucket": x.get("indexBucket", ""),
+            "currentPrice": x["currentPrice"],
+            "dayChangePct": x["changePct"],
+            "ret20dPct": x["ret20dPct"],
+            "atrPct": x["atrPct"],
+            "rsi14": x["rsi14"],
+            "setupType": x.get("setupType", "Trend Continuation"),
+            "holdingDays": x.get("holdingDays", "5–15 days"),
+            "score": x["swingScore"],
+            "buyZoneLow": x["buyZoneLow"],
+            "buyZoneHigh": x["buyZoneHigh"],
+            "entry": x["idealBuy"],
+            "stopLoss": x["stopLoss"],
+            "target1": x["target1"],
+            "target2": x["target2"],
+            "riskReward": x["riskReward"],
+            "upsidePct": x["upsideT1Pct"],
+            "trendLabel": x["trendLabel"],
+            "reason": (
+                f"{x['trendLabel']} · {x.get('capCategory', '')} · RSI {x['rsi14']:.1f} · "
+                f"20D {x['ret20dPct']:+.1f}% · Est. upside {x['upsideT1Pct']:+.1f}%"
+            ),
+        }
+
+    intra_all = sorted(all_items, key=lambda x: x["intradayScore"], reverse=True)
+    intra_longs = [_to_intraday_row(x) for x in scan["categories"].get("intradayLongs", [])]
+    intra_shorts = [_to_intraday_row(x) for x in scan["categories"].get("intradayShorts", [])]
+    intra_picks = [_to_intraday_row(x) for x in intra_all[:10]]
+    swing_picks = [_to_swing_row(x) for x in scan["categories"].get("swing", [])]
+
+    # Bias hero #1 intraday scrip toward current market trend direction!
+    if trend.get("color") == "bear" and intra_shorts:
+        top_intra = intra_shorts[0]
+    elif trend.get("color") == "bull" and intra_longs:
+        top_intra = intra_longs[0]
+    else:
+        top_intra = intra_picks[0] if intra_picks else None
+
+    # Cap-wise best picks (Large / Mid / Small Cap)
+    cap_breakdown = []
+    for cap in ("Large Cap", "Mid Cap", "Small Cap"):
+        grp = [x for x in all_items if x.get("capCategory") == cap]
+        if not grp:
             continue
-        arr = np.array(cs, dtype=float)
-        cmp_p = float(bdata["price"])
-        prev_p = float(bdata["prevClose"])
-        day_chg = (cmp_p - prev_p) / max(prev_p, 1e-6) * 100.0
-        sma20 = float(arr[-20:].mean())
-        sma50 = float(arr[-50:].mean())
-        sma200 = float(arr[-min(len(arr), 200):].mean())
-        ret5 = (cmp_p / arr[-6] - 1.0) * 100.0
-        ret20 = (cmp_p / arr[-21] - 1.0) * 100.0
-
-        # Real daily volatility (ATR proxy)
-        daily_abs = np.abs(np.diff(arr[-21:]) / np.maximum(arr[-21:-1], 1e-6))
-        atr_pct = float(daily_abs.mean()) * 100.0 * 1.25
-        atr = cmp_p * (atr_pct / 100.0)
-
-        # RSI 14
-        diffs = np.diff(arr[-35:])
-        g = np.where(diffs > 0, diffs, 0.0)[-14:].mean()
-        l = np.where(diffs < 0, -diffs, 0.0)[-14:].mean()
-        rsi = 100.0 if l < 1e-9 else (100.0 - 100.0 / (1.0 + g / l))
-
-        info = get_symbol_meta(sym)
-
-        # --- Intraday Favorability Score (high liquidity + clean ATR volatility 1.2–3.5% + directional momentum) ---
-        vol_fit = 1.0 if 1.2 <= atr_pct <= 3.6 else (0.6 if atr_pct >= 0.8 else 0.3)
-        mom_abs = abs(day_chg) * 0.65 + abs(ret5) * 0.35
-        trend_clean = 1.0 if ((cmp_p > sma20 > sma50) or (cmp_p < sma20 < sma50)) else 0.55
-        intra_score = round((vol_fit * 35.0 + min(mom_abs, 5.0) * 8.0 + trend_clean * 25.0), 1)
-        intra_dir = "BUY" if (day_chg >= 0 and cmp_p >= sma20) or (day_chg > 0.6) else "SHORT"
-        sl_i = round(cmp_p - 0.85 * atr if intra_dir == "BUY" else cmp_p + 0.85 * atr, 2)
-        t1_i = round(cmp_p + 1.55 * atr if intra_dir == "BUY" else cmp_p - 1.55 * atr, 2)
-        t2_i = round(cmp_p + 2.35 * atr if intra_dir == "BUY" else cmp_p - 2.35 * atr, 2)
-
-        intraday_cands.append({
-            "symbol": sym,
-            "short": info["short"],
-            "name": info["name"],
-            "sector": info["sector"],
-            "currentPrice": round(cmp_p, 2),
-            "dayChangePct": round(day_chg, 2),
-            "ret5dPct": round(ret5, 2),
-            "atrPct": round(atr_pct, 2),
-            "rsi14": round(rsi, 1),
-            "direction": intra_dir,
-            "score": intra_score,
-            "entry": round(cmp_p, 2),
-            "stopLoss": sl_i,
-            "target1": t1_i,
-            "target2": t2_i,
-            "riskReward": round(abs(t1_i - cmp_p) / max(abs(cmp_p - sl_i), 1e-6), 2),
-            "reason": f"{'Strong intraday upside' if intra_dir == 'BUY' else 'Bearish momentum short'} · ATR {atr_pct:.2f}% · {('Price > SMA20/50' if cmp_p > sma20 > sma50 else 'Price < SMA20/50' if cmp_p < sma20 < sma50 else 'Active swing range')} · Square off by 15:15 IST",
+        best_i = max(grp, key=lambda x: x["intradayScore"])
+        best_s = max(grp, key=lambda x: x["swingScore"])
+        cap_breakdown.append({
+            "cap": cap,
+            "count": len(grp),
+            "bestIntraday": _to_intraday_row(best_i),
+            "bestSwing": _to_swing_row(best_s),
         })
-
-        # --- Swing Trade Favorability Score (clean trend OR oversold bounce near support, strong R:R, controlled vol) ---
-        bull_align = (1.0 if cmp_p > sma20 else 0.0) + (1.0 if cmp_p > sma50 else 0.0) + (1.0 if cmp_p > sma200 else 0.0)
-        dip_setup = 18.0 if (30 <= rsi <= 44 and cmp_p > sma200 * 0.96) else 0.0
-        rsi_sweet = 22.0 if (50 <= rsi <= 66) else (12.0 if 44 <= rsi < 50 else 0.0)
-        overbought_pen = -25.0 if rsi > 72 else 0.0
-        swing_score = round(max(0.0, bull_align * 18.0 + rsi_sweet + dip_setup + min(max(ret20, -5), 10) * 1.4 + overbought_pen), 1)
-        sup = round(float(np.percentile(arr[-75:], 18)), 2)
-        res = round(float(np.percentile(arr[-75:], 90)), 2)
-        buy_lo = round(min(cmp_p * 0.985, max(sup, sma20 if sma20 < cmp_p else cmp_p * 0.98)), 2)
-        sl_s = round(max(sup * 0.98, cmp_p - 1.9 * atr), 2)
-        t1_s = round(max(res if res > cmp_p + 1.8 * atr else cmp_p + 2.8 * atr, cmp_p + 2.2 * atr), 2)
-        t2_s = round(t1_s + 1.4 * atr, 2)
-
-        swing_cands.append({
-            "symbol": sym,
-            "short": info["short"],
-            "name": info["name"],
-            "sector": info["sector"],
-            "currentPrice": round(cmp_p, 2),
-            "dayChangePct": round(day_chg, 2),
-            "ret20dPct": round(ret20, 2),
-            "atrPct": round(atr_pct, 2),
-            "rsi14": round(rsi, 1),
-            "setupType": "Dip-Buy Pullback" if dip_setup > 0 else ("Trend Continuation" if bull_align >= 2 else "Watchlist"),
-            "holdingDays": "5–15 days",
-            "score": swing_score,
-            "buyZoneLow": buy_lo,
-            "buyZoneHigh": round(cmp_p * 1.006, 2),
-            "entry": round(cmp_p, 2),
-            "stopLoss": sl_s,
-            "target1": t1_s,
-            "target2": t2_s,
-            "riskReward": round(abs(t1_s - cmp_p) / max(abs(cmp_p - sl_s), 1e-6), 2),
-            "upsidePct": round((t1_s - cmp_p) / max(cmp_p, 1e-6) * 100.0, 1),
-            "reason": f"{'Uptrend above SMA20/50/200' if bull_align == 3 else 'Supported trend setup'} · RSI {rsi:.1f} · 20D {ret20:+.1f}% · Est. upside {(t1_s - cmp_p) / cmp_p * 100:+.1f}%",
-        })
-
-    intraday_cands.sort(key=lambda x: x["score"], reverse=True)
-    swing_cands.sort(key=lambda x: x["score"], reverse=True)
 
     payload = _to_native({
-        "updatedAt": datetime.now(IST).strftime("%d %b %Y, %H:%M:%S IST"),
-        "indiaVix": round(vix, 2),
-        "scannedCount": len(closes_map),
-        "topIntraday": intraday_cands[0] if intraday_cands else None,
-        "intradayPicks": intraday_cands[:6],
-        "topSwing": swing_cands[0] if swing_cands else None,
-        "swingPicks": swing_cands[:6],
-        "intradayShorts": [x for x in intraday_cands if x["direction"] == "SHORT"][:4],
+        "updatedAt": scan["updatedAt"],
+        "indiaVix": scan["indiaVix"],
+        "scannedCount": scan["scannedCount"],
+        "marketTrend": trend,
+        "topIntraday": top_intra,
+        "intradayPicks": intra_picks,
+        "intradayLongs": intra_longs,
+        "intradayShorts": intra_shorts,
+        "topSwing": swing_picks[0] if swing_picks else None,
+        "swingPicks": swing_picks,
+        "capBreakdown": cap_breakdown,
     })
 
     with _FAV_LOCK:

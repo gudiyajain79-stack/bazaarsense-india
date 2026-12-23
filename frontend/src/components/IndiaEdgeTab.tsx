@@ -173,7 +173,7 @@ export const IndiaEdgeTab: React.FC = () => {
             <div className="bg-[#0e1626] border border-slate-800/90 rounded-2xl p-4 lg:col-span-2">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                  <Compass className="w-3.5 h-3.5 text-emerald-400" /> NSE Market Breadth ({breadth?.universeSize} Liquid Leaders)
+                  <Compass className="w-3.5 h-3.5 text-emerald-400" /> NIFTY 500 Market Breadth ({breadth?.universeSize} Stocks)
                 </span>
                 <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold border ${
                   (breadth?.pctAboveSma50 ?? 0) >= 50
@@ -227,6 +227,23 @@ export const IndiaEdgeTab: React.FC = () => {
                   </div>
                 ))}
               </div>
+              {Array.isArray(pulse.capBreadth) && pulse.capBreadth.length > 0 && (
+                <div className="grid grid-cols-3 gap-2 mt-3 pt-3 border-t border-slate-800/80">
+                  {pulse.capBreadth.map((cb: any) => (
+                    <div key={cb.cap} className="bg-slate-950/65 border border-slate-800 rounded-xl p-2 text-[10px]">
+                      <div className="flex items-center justify-between font-bold text-white">
+                        <span>{cb.cap}</span>
+                        <span className={cb.avgRet20d >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                          1M {cb.avgRet20d >= 0 ? '+' : ''}{cb.avgRet20d}%
+                        </span>
+                      </div>
+                      <div className="text-slate-400 font-mono mt-0.5">
+                        &gt;SMA50: <b className="text-slate-200">{cb.pctAboveSma50}%</b> · A/D {cb.adRatio}×
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 

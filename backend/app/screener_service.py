@@ -207,92 +207,28 @@ def _rank_score(item: dict) -> float:
 
 
 def get_top_picks(top_n: int = 5, refresh: bool = False, api_keys: Optional[Dict[str, str]] = None) -> dict:
+    """
+    Scans ALL 500 NIFTY 500 stocks, adapts rankings to the current market trend,
+    enriches top finalists with live Indian news sentiment, and returns picks for ALL categories.
+    """
     global _SCREENER_CACHE
     now = time.time()
 
     with _CACHE_LOCK:
         if not refresh and _SCREENER_CACHE and (now - _SCREENER_CACHE[0]) < SCREENER_TTL_SECONDS:
-            return _SCREENER_CACHE[1]
+            base = _SCREENER_CACHE[1]
+            return {**base, "topPicks": base["categories"]["overall"][:top_n]}
 
-    if not refresh and os.path.exists(SCREENER_CACHE_PATH):
-        try:
-            with open(SCREENER_CACHE_PATH, "r", encoding="utf-8") as f:
-                saved = json.load(f)
-            if (now - float(saved.get("ts", 0))) < SCREENER_TTL_SECONDS and saved.get("payload"):
-                with _CACHE_LOCK:
-                    _SCREENER_CACHE = (float(saved["ts"]), saved["payload"])
-                return saved["payload"]
-        except Exception:
-            pass
+    from .nifty500_scanner import scan_nifty500_all_categories
 
-    india_vix = fetch_india_vix()
-    qmap = fetch_quotes_batch(LIQUID_SCAN_SYMBOLS)
+    scan = scan_nifty500_all_categories(force_refresh=refresh)
+    # Shallow copy top finalists so we can attach live Indian news sentiment without mutating shared list unexpectedly
+    overall_top = [dict(x) for x in scan["categories"]["overall"][:max(top_n, 6)]]
 
-    # Fetch 1Y closes for ALL 28 stocks in just 2 fast HTTP calls (~2s instead of 28 slow requests!)
-    from .market_service import fetch_closes_batch
-    import pandas as pd
-    closes_map = fetch_closes_batch(LIQUID_SCAN_SYMBOLS, range_str="1y")
-
-    hist_map: Dict[str, tuple] = {}
-    for sym, bdata in closes_map.items():
-        cs = bdata.get("closes") or []
-        ts = bdata.get("times") or []
-        if len(cs) >= 30:
-            df = pd.DataFrame({
-                "time": ts,
-                "open": cs,
-                "high": [round(x * 1.007, 2) for x in cs],
-                "low": [round(x * 0.993, 2) for x in cs],
-                "close": cs,
-                "volume": [1000000] * len(cs),
-            })
-            hist_map[sym] = (df, {"symbol": sym, "shortName": bdata.get("shortName", sym), "regularMarketPrice": bdata["price"], "previousClose": bdata["prevClose"], "currency": "INR", "exchange": "NSI"})
-
-    # Pass 1: Technical + Regime scoring across all scanned stocks
-    prelim: List[dict] = []
-    for sym, (df, meta) in hist_map.items():
-        try:
-            analysis = analyze_stock(sym, df, meta, {"sentiment": {"score": 0.0, "label": "Neutral"}}, india_vix)
-            plan = _build_trade_levels_and_timing(analysis, capital=100000.0, risk_pct=1.5)
-            info = get_symbol_meta(sym)
-            bt = analysis.get("backtest", {})
-            item = {
-                "symbol": sym,
-                "short": info["short"],
-                "name": info["name"],
-                "sector": info["sector"],
-                "exchange": info["exchange"],
-                "currentPrice": analysis["currentPrice"],
-                "changePct": qmap.get(sym, {}).get("changePct", analysis["changePct"]),
-                "ensembleScore": analysis["ensemble"]["score"],
-                "confidencePct": analysis["ensemble"]["confidencePct"],
-                "agreementPct": analysis["ensemble"]["agreementPct"],
-                "regime": analysis["regime"]["label"],
-                "rsi14": analysis["snapshot"]["rsi14"],
-                "adx14": analysis["snapshot"]["adx14"],
-                "newsScore": 0.0,
-                "newsLabel": "Neutral",
-                "topHeadline": None,
-                "accuracyPct": bt["enhanced"]["directionalAccuracyPct"] if bt.get("available") else None,
-                "baselineAccuracyPct": bt["baseline"]["directionalAccuracyPct"] if bt.get("available") else None,
-                "expected30dReturnPct": analysis["monteCarlo"]["expectedReturnPct"],
-                "probUpPct": analysis["monteCarlo"]["probPositivePct"],
-                "nearestSupport": analysis["supportResistance"]["nearestSupport"],
-                "nearestResistance": analysis["supportResistance"]["nearestResistance"],
-                **plan,
-                "_analysis": analysis,
-            }
-            item["rankScore"] = _rank_score(item)
-            prelim.append(item)
-        except Exception:
-            continue
-
-    prelim.sort(key=lambda x: x["rankScore"], reverse=True)
-
-    # Pass 2: Enrich top 5 finalists with LIVE Indian news sentiment (strict 4s timeout!)
-    finalists = prelim[:5]
+    # Enrich top 5 finalists with LIVE Indian news sentiment (strict 4.5s timeout)
+    news_finalists = overall_top[:5]
     with ThreadPoolExecutor(max_workers=5) as ex:
-        futs = {ex.submit(fetch_news, c["symbol"], None, api_keys, False): c for c in finalists}
+        futs = {ex.submit(fetch_news, c["symbol"], None, api_keys, False): c for c in news_finalists}
         try:
             for fut in as_completed(futs, timeout=4.5):
                 c = futs[fut]
@@ -300,49 +236,39 @@ def get_top_picks(top_n: int = 5, refresh: bool = False, api_keys: Optional[Dict
                     news_res = fut.result(timeout=0.5)
                     s_score = float(news_res["sentiment"]["score"])
                     s_label = news_res["sentiment"]["label"]
-                    df_s, meta_s = hist_map[c["symbol"]]
-                    updated_a = analyze_stock(c["symbol"], df_s, meta_s, news_res, india_vix)
-                    updated_plan = _build_trade_levels_and_timing(updated_a, capital=100000.0, risk_pct=1.5)
-                    c.update({
-                        "ensembleScore": updated_a["ensemble"]["score"],
-                        "confidencePct": updated_a["ensemble"]["confidencePct"],
-                        "agreementPct": updated_a["ensemble"]["agreementPct"],
-                        "newsScore": s_score,
-                        "newsLabel": s_label,
-                        "topHeadline": news_res["articles"][0]["title"] if news_res["articles"] else None,
-                        "topHeadlineLink": news_res["articles"][0]["link"] if news_res["articles"] else None,
-                        **updated_plan,
-                    })
-                    c["rankScore"] = _rank_score(c)
+                    c["newsScore"] = round(s_score, 3)
+                    c["newsLabel"] = s_label
+                    c["topHeadline"] = news_res["articles"][0]["title"] if news_res["articles"] else None
+                    c["topHeadlineLink"] = news_res["articles"][0]["link"] if news_res["articles"] else None
+                    c["rankScore"] = round(c["rankScore"] + s_score * 0.06, 4)
                 except Exception:
                     pass
         except Exception:
             pass
 
-    # Strip internal analysis object before JSON serialization
-    for c in prelim:
-        c.pop("_analysis", None)
-
-    prelim.sort(key=lambda x: x["rankScore"], reverse=True)
-    top_picks = prelim[:top_n]
-    avoid_list = sorted(prelim, key=lambda x: x["ensembleScore"])[:5]
+    overall_top.sort(key=lambda x: x["rankScore"], reverse=True)
+    top_picks = overall_top[:top_n]
+    avoid_list = scan["categories"]["avoid"][:6]
 
     payload = {
-        "updatedAt": datetime.now(IST).strftime("%d %b %Y, %H:%M:%S IST"),
-        "indiaVix": round(india_vix, 2),
-        "scannedCount": len(prelim),
+        "updatedAt": scan["updatedAt"],
+        "scanDurationSec": scan.get("scanDurationSec"),
+        "indiaVix": scan["indiaVix"],
+        "universeSource": scan.get("universeSource"),
+        "totalUniverse": scan.get("totalUniverse", 500),
+        "scannedCount": scan["scannedCount"],
+        "signalCounts": scan.get("signalCounts", {}),
+        "marketTrend": scan.get("marketTrend"),
+        "breadth": scan.get("breadth"),
+        "capBreadth": scan.get("capBreadth", []),
+        "sectorSummary": scan.get("sectorSummary", []),
+        "categories": {**scan["categories"], "overall": overall_top},
+        "bySector": scan.get("bySector", {}),
         "topPicks": top_picks,
         "avoidWatch": avoid_list,
-        "allScanned": prelim,
-        "methodology": "Ranked by ADX/VIX regime-adaptive 6-pillar ensemble (Trend, Momentum, Mean Reversion, Volume/S&R, Candlesticks, Live Indian News) + Risk:Reward + Walk-Forward accuracy.",
+        "allScanned": scan["allScanned"],
+        "methodology": scan["methodology"],
     }
-
-    try:
-        os.makedirs(os.path.dirname(SCREENER_CACHE_PATH), exist_ok=True)
-        with open(SCREENER_CACHE_PATH, "w", encoding="utf-8") as f:
-            json.dump({"ts": now, "payload": payload}, f)
-    except Exception:
-        pass
 
     with _CACHE_LOCK:
         _SCREENER_CACHE = (now, payload)
@@ -367,24 +293,33 @@ def advise_stock(
 
     uni_info = lookup_stock_in_universe(sym)
     curated = get_symbol_meta(sym)
+    from .universe_service import get_nifty500_meta
+    n500_info = get_nifty500_meta(sym)
 
-    # Provide better alternatives from cached screener if verdict is WAIT or NO
+    # Provide better alternatives from cached Nifty 500 screener if verdict is WAIT or NO
     alternatives: List[dict] = []
     if plan["shortAnswer"] != "YES":
         with _CACHE_LOCK:
             cached = _SCREENER_CACHE[1] if _SCREENER_CACHE else None
-        if not cached and os.path.exists(SCREENER_CACHE_PATH):
+        if not cached:
             try:
-                with open(SCREENER_CACHE_PATH, "r", encoding="utf-8") as f:
-                    cached = json.load(f).get("payload")
+                from .nifty500_scanner import scan_nifty500_all_categories
+                cached = scan_nifty500_all_categories(force_refresh=False)
             except Exception:
                 cached = None
         if cached:
+            pool = cached.get("topPicks") or cached.get("categories", {}).get("overall", [])
+            # Prefer alternatives from the same market-cap category when available
+            if n500_info and n500_info.get("capCategory"):
+                cap_key = {"Large Cap": "largeCap", "Mid Cap": "midCap", "Small Cap": "smallCap"}.get(n500_info["capCategory"])
+                if cap_key and cached.get("categories", {}).get(cap_key):
+                    pool = cached["categories"][cap_key]
             alternatives = [
                 {
                     "symbol": p["symbol"],
                     "short": p["short"],
                     "name": p["name"],
+                    "capCategory": p.get("capCategory", ""),
                     "currentPrice": p["currentPrice"],
                     "decision": p["decision"],
                     "idealBuy": p["idealBuy"],
@@ -392,17 +327,21 @@ def advise_stock(
                     "stopLoss": p["stopLoss"],
                     "riskReward": p["riskReward"],
                 }
-                for p in cached.get("topPicks", [])
+                for p in pool
                 if p["symbol"] != sym
             ][:3]
 
     return {
         "symbol": sym,
         "short": curated["short"],
-        "name": uni_info["name"] if uni_info else curated["name"],
-        "sector": uni_info["sector"] if uni_info else curated["sector"],
+        "name": (n500_info["name"] if n500_info else (uni_info["name"] if uni_info else curated["name"])),
+        "sector": (n500_info["sector"] if n500_info else (uni_info["sector"] if uni_info else curated["sector"])),
+        "industry": (n500_info.get("industry", "") if n500_info else (uni_info.get("industry", "") if uni_info else "")),
+        "isNifty500": bool(n500_info),
+        "indexBucket": n500_info.get("indexBucket", "") if n500_info else "",
+        "capCategory": n500_info.get("capCategory", "") if n500_info else (uni_info.get("marketCap", "") if uni_info else ""),
         "exchange": "BSE" if sym.endswith(".BO") else "NSE",
-        "isin": uni_info.get("isin", "") if uni_info else "",
+        "isin": (n500_info.get("isin", "") if n500_info else (uni_info.get("isin", "") if uni_info else "")),
         "series": uni_info.get("series", "EQ") if uni_info else "EQ",
         "currentPrice": analysis["currentPrice"],
         "changePct": analysis["changePct"],
