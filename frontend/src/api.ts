@@ -141,6 +141,26 @@ export const api = {
     const { data } = await http.get<any>(`/technical/${encodeURIComponent(symbol)}`, { params: { mode }, timeout: 30000 });
     return data;
   },
+  indiaEdgePulse: async (refresh = false) => {
+    const { data } = await http.get<any>('/india-edge/pulse', { params: { refresh }, timeout: 45000 });
+    return data;
+  },
+  indiaEdgeTaxReport: async () => {
+    const { data } = await http.get<any>('/india-edge/tax-report', { timeout: 45000 });
+    return data;
+  },
+  indiaEdgePositionSizer: async (payload: {
+    capital: number;
+    risk_pct: number;
+    entry: number;
+    stop_loss: number;
+    target: number;
+    product: 'CNC' | 'MIS' | 'FO_OPT' | 'FO_FUT';
+    lot_size: number;
+  }) => {
+    const { data } = await http.post<any>('/india-edge/position-sizer', payload);
+    return data;
+  },
   optionsPicks: async () => {
     const { data } = await http.get<any>('/options/picks', { timeout: 60000 });
     return data;

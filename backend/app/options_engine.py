@@ -969,6 +969,24 @@ def evaluate_custom_option(
         target_p = round(prem * 0.30, 2)
         sl_p = round(prem * 1.85, 2)
 
+    # Indian-market F&O safety guardrails (crucial for retail & first-time traders!)
+    is_stock_opt = str(info.get("type", "")).upper() != "INDEX"
+    is_itm = (opt_u == "CE" and strike < spot) or (opt_u == "PE" and strike > spot)
+    if is_stock_opt and dte <= 7:
+        warnings.append(
+            "PHYSICAL DELIVERY RISK: Indian stock options held ITM into expiry trigger mandatory share delivery "
+            "(high margin spike in final week). Square off before expiry week closes!"
+        )
+    elif is_stock_opt and is_itm:
+        warnings.append("Stock option is ITM — remember Indian stock options are physically settled, not cash settled.")
+    if dte <= 2 and act_u == "BUY":
+        warnings.append(f"EXPIRY GAMMA/THETA ALERT ({dte:.1f} DTE): Time decay is steep & price swings can wipe premium rapidly.")
+    elif dte <= 2 and act_u == "SELL":
+        warnings.append(f"EXPIRY GAMMA ALERT ({dte:.1f} DTE): Sudden index spikes cause violent Gamma losses for option sellers.")
+
+    exp_move_rs = round(float(oc_sum.get("atmStraddle", 0.0) or 0.0), 2)
+    exp_range = [round(spot - exp_move_rs, 1), round(spot + exp_move_rs, 1)] if exp_move_rs > 0 else None
+
     if score >= 2:
         verdict = "GOOD PICK"
         color = "bull"
@@ -989,6 +1007,8 @@ def evaluate_custom_option(
         "expiry": oc_sum["expiry"],
         "dte": dte,
         "lotSize": lot_size,
+        "expectedMoveRange": exp_range,
+        "physicalDeliveryRisk": bool(is_stock_opt and (is_itm or dte <= 7)),
         "totalCostOrCredit": round(prem * lots_i * lot_size * (1 if act_u == "BUY" else -1), 0),
         "estimatedCharges": charges,
         "popPct": pop,

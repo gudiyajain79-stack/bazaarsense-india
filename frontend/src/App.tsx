@@ -11,6 +11,7 @@ import {
   Newspaper,
   RefreshCw,
   Scale,
+  ShieldCheck,
   Sparkles,
   User,
   Wallet,
@@ -31,6 +32,7 @@ const TopPicksTab = React.lazy(() => import('./components/TopPicksTab').then((m)
 const AdvisorTab = React.lazy(() => import('./components/AdvisorTab').then((m) => ({ default: m.AdvisorTab })));
 const OptionsTab = React.lazy(() => import('./components/OptionsTab').then((m) => ({ default: m.OptionsTab })));
 const TechnicalTab = React.lazy(() => import('./components/TechnicalTab').then((m) => ({ default: m.TechnicalTab })));
+const IndiaEdgeTab = React.lazy(() => import('./components/IndiaEdgeTab').then((m) => ({ default: m.IndiaEdgeTab })));
 const PortfolioTab = React.lazy(() => import('./components/PortfolioTab').then((m) => ({ default: m.PortfolioTab })));
 const StockLabTab = React.lazy(() => import('./components/StockLabTab').then((m) => ({ default: m.StockLabTab })));
 const TradeJournalTab = React.lazy(() => import('./components/TradeJournalTab').then((m) => ({ default: m.TradeJournalTab })));
@@ -44,7 +46,7 @@ const TabFallback: React.FC = () => (
   </div>
 );
 
-type MainTab = 'scan' | 'picks' | 'ask' | 'ta' | 'options' | 'more';
+type MainTab = 'scan' | 'picks' | 'ta' | 'edge' | 'ask' | 'options' | 'more';
 type MoreSubTab = 'portfolio' | 'lab' | 'trade' | 'news' | 'comparison';
 
 export function App() {
@@ -187,6 +189,7 @@ export function App() {
     { id: 'scan', label: 'Scan Screenshot', icon: Camera },
     { id: 'picks', label: 'Top 5 Picks', icon: Sparkles },
     { id: 'ta', label: 'Tech & Intraday', icon: Activity },
+    { id: 'edge', label: 'India Edge', icon: ShieldCheck },
     { id: 'ask', label: 'Ask Any Stock', icon: HelpCircle },
     { id: 'options', label: 'Options F&O', icon: Layers },
     { id: 'more', label: 'Portfolio & More', icon: Compass },
@@ -395,6 +398,8 @@ export function App() {
             onQuickTrade={openTrade}
           />
         )}
+
+        {tab === 'edge' && <IndiaEdgeTab />}
 
         {tab === 'options' && <OptionsTab />}
 

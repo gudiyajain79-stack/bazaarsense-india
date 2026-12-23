@@ -332,6 +332,43 @@ def technical_analysis(symbol: str, mode: str = Query("swing", description="swin
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@app.get("/api/india-edge/pulse")
+def india_edge_pulse(refresh: bool = False):
+    try:
+        from .india_edge_service import get_india_edge_pulse
+        return get_india_edge_pulse(refresh=refresh)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.get("/api/india-edge/tax-report")
+def india_edge_tax_report():
+    try:
+        from .india_edge_service import get_portfolio_tax_and_risk_audit
+        from .portfolio_engine import analyze_full_portfolio
+        pf = analyze_full_portfolio(horizon_days=30)
+        return get_portfolio_tax_and_risk_audit(pf)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/api/india-edge/position-sizer")
+def india_edge_position_sizer(payload: dict):
+    try:
+        from .india_edge_service import calculate_position_plan
+        return calculate_position_plan(
+            capital=float(payload.get("capital", 100000)),
+            risk_pct=float(payload.get("risk_pct", 1.5)),
+            entry=float(payload.get("entry", 1000)),
+            stop_loss=float(payload.get("stop_loss", 970)),
+            target=float(payload.get("target", 1070)),
+            product=str(payload.get("product", "CNC")),
+            lot_size=int(payload.get("lot_size", 1)),
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @app.get("/api/system/engines")
 def system_engines():
     return {
