@@ -2,6 +2,7 @@ import React, { Suspense, useEffect, useState } from 'react';
 import {
   Activity,
   BarChart3,
+  BookOpen,
   CalendarDays,
   Camera,
   CandlestickChart,
@@ -38,6 +39,7 @@ const PortfolioTab = React.lazy(() => import('./components/PortfolioTab').then((
 const StockLabTab = React.lazy(() => import('./components/StockLabTab').then((m) => ({ default: m.StockLabTab })));
 const TradeJournalTab = React.lazy(() => import('./components/TradeJournalTab').then((m) => ({ default: m.TradeJournalTab })));
 const DailyPnLTab = React.lazy(() => import('./components/DailyPnLTab').then((m) => ({ default: m.DailyPnLTab })));
+const HelpModal = React.lazy(() => import('./components/HelpModal').then((m) => ({ default: m.HelpModal })));
 const NewsTab = React.lazy(() => import('./components/NewsTab').then((m) => ({ default: m.NewsTab })));
 const ComparisonTab = React.lazy(() => import('./components/ComparisonTab').then((m) => ({ default: m.ComparisonTab })));
 
@@ -70,6 +72,7 @@ export function App() {
   const [profileId, setProfileId] = useState<string>(() => getDeviceProfileId());
   const [profileName, setProfileName] = useState<string>(() => getDeviceProfileName());
   const [showProfileMenu, setShowProfileMenu] = useState(false);
+  const [showHelp, setShowHelp] = useState(false);
   const [customProfileInput, setCustomProfileInput] = useState('');
   const lastSeqRef = React.useRef<number>(0);
 
@@ -320,6 +323,14 @@ export function App() {
                 )}
               </div>
               <button
+                onClick={() => setShowHelp(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-sky-500/15 border border-sky-500/35 hover:bg-sky-500/25 text-sky-300 text-[10px] font-bold cursor-pointer"
+                title="Open Chart & Graph Reading Guide"
+              >
+                <BookOpen className="w-3 h-3" />
+                Help
+              </button>
+              <button
                 onClick={() => {
                   loadHeader();
                   loadPortfolio(horizon);
@@ -478,8 +489,18 @@ export function App() {
       </main>
 
       <footer className="border-t border-slate-800/70 py-3 px-4 text-center text-[11px] text-slate-500">
-        BazaarSense India · Powered by NSE Official List + FinanceDatabase, Backtrader, ta, Apple Vision OCR &amp; TradingView Lightweight Charts · Research &amp; paper-trading only, not SEBI-registered advice.
+        BazaarSense India · Powered by NSE Official List + FinanceDatabase, Backtrader, ta, Apple Vision OCR &amp; TradingView Lightweight Charts ·{' '}
+        <button onClick={() => setShowHelp(true)} className="text-sky-400 hover:underline font-semibold cursor-pointer">
+          Chart &amp; Graph Help Guide
+        </button>{' '}
+        · Research &amp; paper-trading only, not SEBI-registered advice.
       </footer>
+
+      {showHelp && (
+        <Suspense fallback={null}>
+          <HelpModal open={showHelp} onClose={() => setShowHelp(false)} />
+        </Suspense>
+      )}
     </div>
   );
 }

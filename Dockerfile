@@ -22,6 +22,7 @@ COPY backend/requirements.txt /app/backend/requirements.txt
 RUN pip install --no-cache-dir -r /app/backend/requirements.txt
 
 COPY backend/app /app/backend/app
+COPY CHART_GUIDE.md /app/CHART_GUIDE.md
 COPY --from=frontend-build /app/frontend/dist /app/frontend/dist
 
 RUN mkdir -p /app/backend/data

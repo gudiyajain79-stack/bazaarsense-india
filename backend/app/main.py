@@ -369,6 +369,21 @@ def india_edge_position_sizer(payload: dict):
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@app.get("/api/help/chart-guide")
+def help_chart_guide():
+    """Serves the plain-English CHART_GUIDE.md help document for reading all charts & graphs."""
+    from fastapi.responses import PlainTextResponse
+    candidates = [
+        os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "CHART_GUIDE.md"),
+        "/app/CHART_GUIDE.md",
+    ]
+    for p in candidates:
+        if os.path.exists(p):
+            with open(p, "r", encoding="utf-8") as f:
+                return PlainTextResponse(f.read(), media_type="text/markdown; charset=utf-8")
+    raise HTTPException(status_code=404, detail="CHART_GUIDE.md not found")
+
+
 @app.get("/api/system/engines")
 def system_engines():
     return {
