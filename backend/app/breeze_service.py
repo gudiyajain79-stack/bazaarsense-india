@@ -81,6 +81,9 @@ _LAST_ERROR: Optional[str] = None
 _CONNECTED_AT: Optional[str] = None
 _LAST_TICK_TS: float = 0.0
 _LAST_TICK_AT: Optional[str] = None
+_LAST_PRICE_CHANGE_TS: float = 0.0
+_LAST_PRICE_CHANGE_AT: Optional[str] = None
+_LAST_PRICE_CHANGE_SYMBOL: Optional[str] = None
 _TICK_COUNT: int = 0
 _SUBSCRIBED: set = set()
 _LAST_REST_CALL_TS: float = 0.0
@@ -305,12 +308,13 @@ def _to_float(v, default: float = 0.0) -> float:
 
 def _on_ticks(ticks) -> None:
     """Callback invoked by BreezeConnect WebSocket thread on every live market tick."""
-    global _LAST_TICK_TS, _LAST_TICK_AT, _TICK_COUNT
+    global _LAST_TICK_TS, _LAST_TICK_AT, _LAST_PRICE_CHANGE_TS, _LAST_PRICE_CHANGE_AT, _LAST_PRICE_CHANGE_SYMBOL, _TICK_COUNT
     if not ticks:
         return
     tick_list = ticks if isinstance(ticks, list) else [ticks]
     now = time.time()
     now_ist = datetime.now(IST).strftime("%d %b %Y, %H:%M:%S IST")
+    short_ist = datetime.now(IST).strftime("%H:%M:%S IST")
 
     with _LOCK:
         for tick in tick_list:
@@ -325,6 +329,11 @@ def _on_ticks(ticks) -> None:
                 continue
 
             existing = _LIVE_TICKS.get(nse_sym) or {}
+            prev_price = existing.get("price")
+            rounded_price = round(price, 2)
+            price_changed = prev_price is None or abs(rounded_price - float(prev_price)) > 1e-6
+            last_changed_at = short_ist if price_changed else existing.get("lastChangedAt", short_ist)
+
             prev_close = _to_float(
                 tick.get("close") or tick.get("previous_close") or tick.get("ClosePrice"),
                 existing.get("previousClose", 0.0),
@@ -344,7 +353,7 @@ def _on_ticks(ticks) -> None:
 
             _LIVE_TICKS[nse_sym] = {
                 "symbol": nse_sym,
-                "price": round(price, 2),
+                "price": rounded_price,
                 "previousClose": round(prev_close, 2),
                 "change": round(change, 2),
                 "changePct": change_pct,
@@ -353,12 +362,17 @@ def _on_ticks(ticks) -> None:
                 "dayLow": round(min(day_low, price) if day_low > 0 else price, 2),
                 "volume": vol,
                 "ltt": str(tick.get("ltt") or now_ist),
+                "lastChangedAt": last_changed_at,
                 "ts": now,
                 "source": "Breeze Live",
             }
             _TICK_COUNT += 1
             _LAST_TICK_TS = now
             _LAST_TICK_AT = now_ist
+            if price_changed:
+                _LAST_PRICE_CHANGE_TS = now
+                _LAST_PRICE_CHANGE_AT = now_ist
+                _LAST_PRICE_CHANGE_SYMBOL = nse_sym
 
 
 def _subscribe_symbols_locked(client, symbols: List[str]) -> int:
@@ -692,6 +706,8 @@ def get_breeze_status() -> dict:
             "tickCount": _TICK_COUNT,
             "liveSymbolsCached": len(_LIVE_TICKS),
             "lastTickAt": _LAST_TICK_AT,
+            "lastPriceChangeAt": _LAST_PRICE_CHANGE_AT,
+            "lastPriceChangeSymbol": _LAST_PRICE_CHANGE_SYMBOL,
             "connectedAt": _CONNECTED_AT,
             "lastError": _LAST_ERROR,
             "scripMapCount": len(_NSE_TO_CODE),

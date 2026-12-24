@@ -72,6 +72,13 @@ export function App() {
   const [liveTime, setLiveTime] = useState<string>('');
   const [wsConnected, setWsConnected] = useState<boolean>(false);
   const [breezeLive, setBreezeLive] = useState<boolean>(false);
+  const [feedSource, setFeedSource] = useState<string>('NSE/Yahoo');
+  const [lastPriceChangeAt, setLastPriceChangeAt] = useState<string>('');
+  const [lastPriceChangeEpoch, setLastPriceChangeEpoch] = useState<number>(0);
+  const [lastPriceChangeSummary, setLastPriceChangeSummary] = useState<string>('');
+  const [lastFetchAt, setLastFetchAt] = useState<string>('');
+  const [nowSec, setNowSec] = useState<number>(() => Math.floor(Date.now() / 1000));
+  const [flashMap, setFlashMap] = useState<Record<string, 'up' | 'down'>>({});
   const [profileId, setProfileId] = useState<string>(() => getDeviceProfileId());
   const [profileName, setProfileName] = useState<string>(() => getDeviceProfileName());
   const [showProfileMenu, setShowProfileMenu] = useState(false);
@@ -79,6 +86,12 @@ export function App() {
   const [showBreeze, setShowBreeze] = useState(false);
   const [customProfileInput, setCustomProfileInput] = useState('');
   const lastSeqRef = React.useRef<number>(0);
+  const prevPricesRef = React.useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    const id = setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 1000);
+    return () => clearInterval(id);
+  }, []);
 
   const loadHeader = async () => {
     setRefreshing(true);
@@ -144,11 +157,37 @@ export function App() {
           try {
             const msg = JSON.parse(evt.data);
             if (msg.serverTimeIst) setLiveTime(msg.serverTimeIst);
+            if (msg.lastFetchAt) setLastFetchAt(msg.lastFetchAt);
+            if (msg.lastPriceChangeAt) setLastPriceChangeAt(msg.lastPriceChangeAt);
+            if (typeof msg.lastPriceChangeEpoch === 'number' && msg.lastPriceChangeEpoch > 0) {
+              setLastPriceChangeEpoch(msg.lastPriceChangeEpoch);
+            }
+            if (msg.lastPriceChangeSummary) setLastPriceChangeSummary(msg.lastPriceChangeSummary);
             if (Array.isArray(msg.indices) && msg.indices.length > 0) {
+              const nextFlash: Record<string, 'up' | 'down'> = {};
+              for (const it of msg.indices) {
+                const prevPx = prevPricesRef.current[it.symbol];
+                const curPx = Number(it.price || 0);
+                if (prevPx && curPx > 0 && Math.abs(curPx - prevPx) > 1e-6) {
+                  nextFlash[it.symbol] = curPx > prevPx ? 'up' : 'down';
+                }
+                if (curPx > 0) prevPricesRef.current[it.symbol] = curPx;
+              }
+              if (Object.keys(nextFlash).length > 0) {
+                setFlashMap((old) => ({ ...old, ...nextFlash }));
+                setTimeout(() => {
+                  setFlashMap((old) => {
+                    const copy = { ...old };
+                    for (const k of Object.keys(nextFlash)) delete copy[k];
+                    return copy;
+                  });
+                }, 1400);
+              }
               setIndices(msg.indices);
             }
             if (msg.market) setMarketStatus(msg.market);
             if (typeof msg.feedSource === 'string') {
+              setFeedSource(msg.feedSource);
               setBreezeLive(msg.feedSource === 'Breeze Live');
             }
             // Trigger clean portfolio refresh whenever upstream real NSE/Yahoo/Breeze data advances
@@ -240,20 +279,66 @@ export function App() {
 
             {/* Compact Live Indices Ribbon */}
             <div className="flex flex-wrap items-center gap-1.5">
-              {indices.slice(0, 4).map((idx) => (
-                <div key={idx.symbol} className="bg-[#0e1626] border border-slate-800 rounded-xl px-2.5 py-1 flex items-center gap-1.5 text-[11px]">
-                  <span className="font-semibold text-slate-400">{idx.name.replace('NIFTY ', 'N')}</span>
-                  <span className="font-mono tabular-nums text-white font-semibold">
-                    {idx.price > 0 ? idx.price.toLocaleString('en-IN', { maximumFractionDigits: 0 }) : '—'}
-                  </span>
-                  <span className={`font-mono tabular-nums text-[10px] font-semibold ${toneClass(idx.changePct)}`}>
-                    {formatPct(idx.changePct, 1)}
-                  </span>
-                </div>
-              ))}
+              {indices.slice(0, 4).map((idx) => {
+                const flash = flashMap[idx.symbol];
+                const flashCls =
+                  flash === 'up'
+                    ? 'border-emerald-500/70 bg-emerald-950/45'
+                    : flash === 'down'
+                      ? 'border-rose-500/70 bg-rose-950/45'
+                      : 'border-slate-800 bg-[#0e1626]';
+                const tooltip = `${idx.name} • Source: ${idx.source || feedSource} • Exchange time: ${idx.marketTimeIst || '—'} • Last changed: ${idx.lastChangedAt || '—'}`;
+                return (
+                  <div
+                    key={idx.symbol}
+                    title={tooltip}
+                    className={`border rounded-xl px-2.5 py-1 flex items-center gap-1.5 text-[11px] transition-colors duration-300 ${flashCls}`}
+                  >
+                    <span className="font-semibold text-slate-400">{idx.name.replace('NIFTY ', 'N')}</span>
+                    <span className="font-mono tabular-nums text-white font-semibold">
+                      {idx.price > 0
+                        ? idx.price.toLocaleString('en-IN', {
+                            minimumFractionDigits: idx.price < 100 ? 2 : 1,
+                            maximumFractionDigits: idx.price < 100 ? 2 : 1,
+                          })
+                        : '—'}
+                    </span>
+                    <span className={`font-mono tabular-nums text-[10px] font-semibold ${toneClass(idx.changePct)}`}>
+                      {formatPct(idx.changePct, 1)}
+                    </span>
+                  </div>
+                );
+              })}
+              {(() => {
+                const ageSec = lastPriceChangeEpoch > 0 ? Math.max(0, nowSec - Math.floor(lastPriceChangeEpoch)) : -1;
+                const ageLabel =
+                  ageSec < 0
+                    ? ''
+                    : ageSec >= 60
+                      ? `${Math.floor(ageSec / 60)}m ago`
+                      : `${ageSec}s ago`;
+                const isOpen = Boolean(marketStatus?.is_open);
+                const pillCls =
+                  !isOpen
+                    ? 'border-slate-700/80 bg-slate-900/80 text-slate-300'
+                    : ageSec >= 0 && ageSec <= 25
+                      ? 'border-emerald-500/45 bg-emerald-500/10 text-emerald-300'
+                      : 'border-amber-500/45 bg-amber-500/10 text-amber-200';
+                const chgTooltip = `Last price move: ${lastPriceChangeSummary || 'Waiting for tick…'} • Feed: ${feedSource} • Last checked: ${lastFetchAt || '—'}`;
+                return (
+                  <div
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border text-[10px] font-mono ${pillCls}`}
+                    title={chgTooltip}
+                  >
+                    <span className="uppercase font-sans font-bold tracking-wide opacity-85">Last chg</span>
+                    <span className="font-semibold">{lastPriceChangeAt || '—'}</span>
+                    {ageLabel && <span className="opacity-80">({ageLabel})</span>}
+                  </div>
+                );
+              })()}
               <div
                 className="inline-flex items-center gap-1.5 px-2 py-1 rounded-xl border border-slate-800 bg-slate-900/90 text-[10px]"
-                title="WebSocket streams real cached state at your chosen speed; upstream NSE/Yahoo quotes sync safely every 5s during market hours to avoid 429 bans."
+                title="WebSocket streams live state at your chosen speed; upstream NSE/Yahoo quotes sync every 5s during market hours (1s with Breeze Live)."
               >
                 <span className={`w-1.5 h-1.5 rounded-full ${wsConnected ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`} />
                 <span className="font-mono text-slate-300 hidden sm:inline">{liveTime || (marketStatus?.state ?? 'LIVE')}</span>

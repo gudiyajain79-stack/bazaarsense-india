@@ -26,6 +26,8 @@ export interface BreezeStatus {
   tickCount: number;
   liveSymbolsCached: number;
   lastTickAt: string | null;
+  lastPriceChangeAt?: string | null;
+  lastPriceChangeSymbol?: string | null;
   connectedAt: string | null;
   lastError: string | null;
   scripMapCount: number;
@@ -206,10 +208,20 @@ export const BreezeModal: React.FC<Props> = ({ open, onClose, onStatusChange }) 
             </div>
           )}
 
-          {status?.lastTickAt && status.connected && (
-            <p className="text-[10px] text-emerald-300/90 font-mono flex items-center gap-1.5">
-              <CheckCircle2 className="w-3.5 h-3.5" /> Last live tick: {status.lastTickAt}
-            </p>
+          {(status?.lastTickAt || status?.lastPriceChangeAt) && status.connected && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono bg-emerald-500/8 border border-emerald-500/25 rounded-lg px-2.5 py-1.5">
+              {status.lastTickAt && (
+                <span className="text-emerald-300/90 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> Last tick: {status.lastTickAt}
+                </span>
+              )}
+              {status.lastPriceChangeAt && (
+                <span className="text-sky-300">
+                  Last price change: {status.lastPriceChangeAt}
+                  {status.lastPriceChangeSymbol ? ` (${status.lastPriceChangeSymbol.replace('.NS', '')})` : ''}
+                </span>
+              )}
+            </div>
           )}
 
           {msg && (

@@ -16,6 +16,10 @@ export interface IndexQuote {
   change: number;
   changePct: number;
   source?: string;
+  marketTimeIst?: string | null;
+  lastChangedAt?: string | null;
+  tickDir?: 'up' | 'down' | 'flat';
+  tickDelta?: number;
 }
 
 export interface StockQuote {

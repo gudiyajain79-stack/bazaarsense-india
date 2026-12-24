@@ -178,10 +178,11 @@ _OV_CACHE: tuple = (0.0, None)
 def market_overview():
     global _OV_CACHE
     now = time.time()
-    if _OV_CACHE[1] is not None and (now - _OV_CACHE[0]) < 30:
+    status = get_india_market_status()
+    ov_ttl = 5 if status.get("is_open") else 30
+    if _OV_CACHE[1] is not None and (now - _OV_CACHE[0]) < ov_ttl:
         return _OV_CACHE[1]
     indices = fetch_indian_indices()
-    status = get_india_market_status()
     ref_syms = ["TCS.NS", "INFY.NS", "ICICIBANK.NS", "NESTLEIND.NS", "RELIANCE.NS", "HDFCBANK.NS", "SBIN.NS", "ITC.NS"]
     qmap = fetch_quotes_batch(ref_syms)
     movers = [qmap[s] for s in ref_syms if s in qmap]
@@ -820,10 +821,16 @@ def breeze_subscribe(req: BreezeSubscribeRequest):
     return subscribe_symbols(req.symbols)
 
 
-# --- Live WebSocket Stream (1s ticks from Breeze Live when connected; safe NSE/Yahoo fallback) ---
+# --- Live WebSocket Stream (1s ticks from Breeze Live when connected; fresh 5s NSE/Yahoo during market hours) ---
 _LIVE_STATE: Dict = {
     "seq": 0,
     "indices": [],
+    "lastPrices": {},
+    "lastChangedMap": {},
+    "lastPriceChangeAt": None,
+    "lastPriceChangeEpoch": 0.0,
+    "lastPriceChangeSummary": None,
+    "lastFetchAt": None,
     "market": None,
     "lastUpstreamTs": 0.0,
     "upstreamIntervalSec": 5.0,
@@ -833,24 +840,65 @@ _POLLER_STARTED = False
 
 
 async def _upstream_market_poller():
-    """Streams Breeze Live ticks every 1s when connected, or safely syncs NSE/Yahoo every 8s (60s when closed)."""
+    """Streams Breeze Live ticks every 1s when connected, or fresh NSE/Yahoo every 5s during market hours."""
     from .breeze_service import is_breeze_live
     while True:
         try:
             status = get_india_market_status()
+            is_open = bool(status.get("is_open"))
             breeze_on = is_breeze_live()
-            indices = await asyncio.to_thread(fetch_indian_indices)
-            _LIVE_STATE["indices"] = indices
+            indices = await asyncio.to_thread(fetch_indian_indices, is_open and not breeze_on)
+            now_epoch = time.time()
+            now_ist_short = datetime.now(IST).strftime("%H:%M:%S IST")
+
+            prev_prices: Dict[str, float] = _LIVE_STATE["lastPrices"]
+            last_chg_map: Dict[str, str] = _LIVE_STATE["lastChangedMap"]
+            changed_notes: List[str] = []
+            enriched: List[dict] = []
+            for idx in indices:
+                sym = idx.get("symbol", "")
+                px = float(idx.get("price") or 0.0)
+                old_px = prev_prices.get(sym)
+                if px > 0 and (old_px is None or abs(px - old_px) > 1e-6):
+                    if old_px is not None:
+                        direction = "up" if px > old_px else "down"
+                        delta = round(px - old_px, 2)
+                        changed_notes.append(f"{idx.get('name', sym)}: {old_px:,.2f} → {px:,.2f} ({delta:+,.2f})")
+                    else:
+                        direction = "flat"
+                        delta = 0.0
+                    prev_prices[sym] = px
+                    last_chg_map[sym] = idx.get("lastChangedAt") or idx.get("marketTimeIst") or now_ist_short
+                else:
+                    direction = "flat"
+                    delta = 0.0
+                enriched.append({
+                    **idx,
+                    "lastChangedAt": idx.get("lastChangedAt") or last_chg_map.get(sym) or idx.get("marketTimeIst"),
+                    "tickDir": direction,
+                    "tickDelta": delta,
+                })
+
+            if changed_notes or (_LIVE_STATE["lastPriceChangeAt"] is None and any(float(x.get("price") or 0) > 0 for x in enriched)):
+                _LIVE_STATE["lastPriceChangeAt"] = now_ist_short
+                _LIVE_STATE["lastPriceChangeEpoch"] = now_epoch
+                if changed_notes:
+                    _LIVE_STATE["lastPriceChangeSummary"] = " · ".join(changed_notes[:2])
+                elif enriched:
+                    _LIVE_STATE["lastPriceChangeSummary"] = "Initial snapshot loaded"
+
+            _LIVE_STATE["indices"] = enriched
             _LIVE_STATE["market"] = status
             _LIVE_STATE["feedSource"] = "Breeze Live" if breeze_on else "NSE/Yahoo"
+            _LIVE_STATE["lastFetchAt"] = now_ist_short
             _LIVE_STATE["seq"] += 1
-            _LIVE_STATE["lastUpstreamTs"] = time.time()
-            if breeze_on and status.get("is_open"):
+            _LIVE_STATE["lastUpstreamTs"] = now_epoch
+            if breeze_on and is_open:
                 interval = 1.0
             elif breeze_on:
                 interval = 5.0
             else:
-                interval = 8.0 if status.get("is_open") else 60.0
+                interval = 5.0 if is_open else 60.0
             _LIVE_STATE["upstreamIntervalSec"] = interval
         except Exception:
             interval = 15.0
@@ -877,6 +925,10 @@ def live_snapshot():
         "indices": _LIVE_STATE["indices"],
         "upstreamIntervalSec": _LIVE_STATE["upstreamIntervalSec"],
         "feedSource": _LIVE_STATE.get("feedSource", "NSE/Yahoo"),
+        "lastFetchAt": _LIVE_STATE.get("lastFetchAt"),
+        "lastPriceChangeAt": _LIVE_STATE.get("lastPriceChangeAt"),
+        "lastPriceChangeEpoch": _LIVE_STATE.get("lastPriceChangeEpoch", 0.0),
+        "lastPriceChangeSummary": _LIVE_STATE.get("lastPriceChangeSummary"),
     }
 
 
@@ -895,6 +947,10 @@ async def ws_live(websocket: WebSocket, interval_ms: int = 100):
                 "intervalMs": int(sleep_sec * 1000),
                 "upstreamIntervalSec": _LIVE_STATE["upstreamIntervalSec"],
                 "feedSource": _LIVE_STATE.get("feedSource", "NSE/Yahoo"),
+                "lastFetchAt": _LIVE_STATE.get("lastFetchAt"),
+                "lastPriceChangeAt": _LIVE_STATE.get("lastPriceChangeAt"),
+                "lastPriceChangeEpoch": _LIVE_STATE.get("lastPriceChangeEpoch", 0.0),
+                "lastPriceChangeSummary": _LIVE_STATE.get("lastPriceChangeSummary"),
             }
             await websocket.send_json(payload)
             await asyncio.sleep(sleep_sec)

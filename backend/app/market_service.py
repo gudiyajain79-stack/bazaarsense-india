@@ -12,7 +12,7 @@ from typing import Dict, List, Optional, Tuple
 
 import pandas as pd
 
-from .india_data import BENCHMARK_INDICES, NSE_UNIVERSE, get_symbol_meta, normalize_symbol
+from .india_data import BENCHMARK_INDICES, IST, NSE_UNIVERSE, get_india_market_status, get_symbol_meta, normalize_symbol
 
 USER_AGENT = "Mozilla/5.0"
 
@@ -24,8 +24,16 @@ _SEARCH_CACHE: Dict[str, Tuple[float, list]] = {}
 _DISK_LOADED = False
 
 QUOTE_TTL_SECONDS = 60
+QUOTE_TTL_OPEN_SECONDS = 5  # Fresh 5s quotes during live NSE/BSE trading hours
 CHART_TTL_SECONDS = 600  # 10 min for daily OHLCV
 SEARCH_TTL_SECONDS = 600
+
+
+def _effective_quote_ttl() -> int:
+    try:
+        return QUOTE_TTL_OPEN_SECONDS if get_india_market_status().get("is_open") else QUOTE_TTL_SECONDS
+    except Exception:
+        return QUOTE_TTL_SECONDS
 
 
 def _load_disk_cache() -> None:
@@ -178,11 +186,12 @@ def fetch_quotes_batch(symbols: List[str], use_cache: bool = True) -> Dict[str, 
         return results
 
     now = time.time()
+    ttl = _effective_quote_ttl()
     to_fetch = []
     with _CACHE_LOCK:
         for s in unique:
             cached = _QUOTE_CACHE.get(s)
-            if use_cache and cached and (now - cached[0]) < QUOTE_TTL_SECONDS:
+            if use_cache and cached and (now - cached[0]) < ttl:
                 results[s] = cached[1]
             else:
                 to_fetch.append(s)
@@ -214,6 +223,12 @@ def fetch_quotes_batch(symbols: List[str], use_cache: bool = True) -> Dict[str, 
                 prev_close = round(float(valid_closes[-2] if len(valid_closes) >= 2 else (meta.get("previousClose") or meta.get("chartPreviousClose") or price)), 2)
                 change = round(price - prev_close, 2)
                 change_pct = round((change / prev_close * 100.0) if prev_close else 0.0, 2)
+                mkt_ts = meta.get("regularMarketTime")
+                mkt_time_ist = (
+                    datetime.fromtimestamp(int(mkt_ts), tz=IST).strftime("%H:%M:%S IST")
+                    if mkt_ts
+                    else None
+                )
                 info = get_symbol_meta(sym)
                 q = {
                     "symbol": sym,
@@ -233,6 +248,8 @@ def fetch_quotes_batch(symbols: List[str], use_cache: bool = True) -> Dict[str, 
                     "fiftyTwoWeekLow": round(float(meta.get("fiftyTwoWeekLow") or min(valid_closes)), 2),
                     "sparkline": valid_closes[-5:],
                     "fetchedAt": datetime.now(timezone.utc).isoformat(),
+                    "marketTimeEpoch": int(mkt_ts) if mkt_ts else None,
+                    "marketTimeIst": mkt_time_ist,
                     "refRepo": bool(info.get("ref_repo")),
                     "note": info.get("note"),
                 }
@@ -436,6 +453,11 @@ def _fetch_nse_official_indices() -> Dict[str, dict]:
             "NIFTY BANK": "^NSEBANK",
             "INDIA VIX": "^INDIAVIX",
         }
+        nse_ts = str(data.get("timestamp") or "").strip()
+        if " " in nse_ts:
+            nse_time_short = nse_ts.split(" ")[-1]
+            if len(nse_time_short) >= 8:
+                nse_ts = f"{nse_time_short} IST"
         for row in data.get("data", []):
             idx_name = row.get("index")
             if idx_name in mapping:
@@ -446,15 +468,16 @@ def _fetch_nse_official_indices() -> Dict[str, dict]:
                     "change": round(float(row.get("variation") or 0), 2),
                     "changePct": round(float(row.get("percentChange") or 0), 2),
                     "source": "NSE India",
+                    "marketTimeIst": nse_ts or None,
                 }
     except Exception:
         _NSE_BLOCKED_UNTIL = time.time() + 600.0
     return out
 
 
-def fetch_indian_indices() -> List[dict]:
+def fetch_indian_indices(force_refresh: bool = False) -> List[dict]:
     syms = [b["symbol"] for b in BENCHMARK_INDICES]
-    qmap = fetch_quotes_batch(syms)
+    qmap = fetch_quotes_batch(syms, use_cache=not force_refresh)
     # Enhance with official NSE India API if Yahoo missed any or for exact variation
     nse_live = _fetch_nse_official_indices()
     breeze_live = {}
@@ -473,18 +496,23 @@ def fetch_indian_indices() -> List[dict]:
         q = qmap.get(sym, {})
         br = breeze_live.get(sym)
         nse = nse_live.get(sym)
+        mkt_time_ist = q.get("marketTimeIst")
+        last_chg_at = None
         if br and br["price"] > 0:
             price = br["price"]
             prev = br["previousClose"] if br["previousClose"] > 0 else q.get("previousClose", price)
             chg = br["change"]
             pct = br["changePct"]
             src = "Breeze Live"
+            mkt_time_ist = br.get("ltt") or mkt_time_ist
+            last_chg_at = br.get("lastChangedAt")
         elif nse and nse["price"] > 0:
             price = nse["price"]
             prev = nse["previousClose"]
             chg = nse["change"]
             pct = nse["changePct"]
             src = "NSE Live"
+            mkt_time_ist = nse.get("marketTimeIst") or datetime.now(IST).strftime("%H:%M:%S IST")
         else:
             price = q.get("price", 0.0)
             prev = q.get("previousClose", 0.0)
@@ -501,6 +529,8 @@ def fetch_indian_indices() -> List[dict]:
             "change": chg,
             "changePct": pct,
             "source": src,
+            "marketTimeIst": mkt_time_ist,
+            "lastChangedAt": last_chg_at,
             "error": q.get("error") if price == 0 else None,
         })
     return out
