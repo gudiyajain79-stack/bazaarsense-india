@@ -27,7 +27,7 @@ _OC_LOCK = threading.Lock()
 _OC_CACHE: Dict[str, Tuple[float, dict]] = {}
 _COOKIE_OPENER = None
 _COOKIE_TIME = 0.0
-OC_TTL_SECONDS = 45
+OC_TTL_SECONDS = 15
 
 # NSE F&O universe (Indices + liquid Equity Stock Options with realistic lot sizes)
 OPTION_UNDERLYINGS: List[Dict] = [

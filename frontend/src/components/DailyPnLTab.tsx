@@ -31,24 +31,31 @@ export const DailyPnLTab: React.FC<Props> = ({ onAccountChanged }) => {
   const [foInput, setFoInput] = useState('200000');
   const [toast, setToast] = useState<string | null>(null);
 
-  const load = async (seg = segment) => {
-    setLoading(true);
+  const [lastAutoAt, setLastAutoAt] = useState<string>('');
+
+  const load = async (seg = segment, silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const res = await api.dailyPnl(seg, 90);
       setData(res);
-      if (res?.accounts) {
+      setLastAutoAt(new Date().toLocaleTimeString('en-IN', { hour12: false }));
+      if (!silent && res?.accounts) {
         setEqInput(String(Math.round(res.accounts.equityCash)));
         setFoInput(String(Math.round(res.accounts.foCash)));
       }
     } catch (e) {
-      console.error('Failed to load daily P&L', e);
+      if (!silent) console.error('Failed to load daily P&L', e);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
-    load(segment);
+    load(segment, false);
+    const id = setInterval(() => {
+      if (!document.hidden) load(segment, true);
+    }, 30000);
+    return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [segment]);
 
@@ -148,11 +155,12 @@ export const DailyPnLTab: React.FC<Props> = ({ onAccountChanged }) => {
             Export CSV
           </button>
           <button
-            onClick={() => load(segment)}
-            className="p-2 rounded-xl bg-slate-900 border border-slate-700 hover:border-sky-500/60 text-slate-300 cursor-pointer"
-            title="Refresh P&L"
+            onClick={() => load(segment, false)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-xl bg-slate-900 border border-slate-700 hover:border-sky-500/60 text-slate-300 text-[10px] font-mono cursor-pointer"
+            title={`Auto-refreshes every 30s${lastAutoAt ? ` • Last: ${lastAutoAt}` : ''}`}
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-sky-400' : ''}`} />
+            <span className="text-emerald-300/85 hidden sm:inline">Auto 30s{lastAutoAt ? ` · ${lastAutoAt}` : ''}</span>
           </button>
         </div>
       </div>

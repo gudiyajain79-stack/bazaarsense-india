@@ -45,6 +45,7 @@ export const OptionsTab: React.FC = () => {
   const [chainData, setChainData] = useState<any>(null);
   const [chainLoading, setChainLoading] = useState(false);
   const [selectedStratIdx, setSelectedStratIdx] = useState(0);
+  const [lastAutoAt, setLastAutoAt] = useState<string>('');
 
   const [foPortfolio, setFoPortfolio] = useState<any>(null);
   const [foCapInput, setFoCapInput] = useState<string>('200000');
@@ -123,38 +124,73 @@ export const OptionsTab: React.FC = () => {
     }
   };
 
-  const loadPicks = () => {
-    setPicksLoading(true);
-    api.optionsPicks().then(setPicks).finally(() => setPicksLoading(false));
+  const loadPicks = (refresh = false, silent = false) => {
+    if (!silent) setPicksLoading(true);
+    api
+      .optionsPicks(refresh)
+      .then((d) => {
+        setPicks(d);
+        setLastAutoAt(new Date().toLocaleTimeString('en-IN', { hour12: false }));
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!silent) setPicksLoading(false);
+      });
   };
 
-  const loadChain = (sym = symbol, exp?: string, refresh = false) => {
-    setChainLoading(true);
-    setSelectedStratIdx(0);
-    api.optionsChain(sym, exp, refresh).then((d) => {
-      setChainData(d);
-      setExpiry(d.chainSummary.expiry);
-    }).finally(() => setChainLoading(false));
+  const loadChain = (sym = symbol, exp?: string, refresh = false, silent = false) => {
+    if (!silent) {
+      setChainLoading(true);
+      setSelectedStratIdx(0);
+    }
+    api
+      .optionsChain(sym, exp, refresh)
+      .then((d) => {
+        setChainData(d);
+        if (!exp) setExpiry(d.chainSummary.expiry);
+        setLastAutoAt(new Date().toLocaleTimeString('en-IN', { hour12: false }));
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!silent) setChainLoading(false);
+      });
   };
 
-  const loadPaper = () => {
-    api.optionsPortfolio().then(setFoPortfolio).catch(() => {});
+  const loadPaper = (silent = false) => {
+    api
+      .optionsPortfolio()
+      .then((d) => {
+        setFoPortfolio(d);
+        if (!silent) setLastAutoAt(new Date().toLocaleTimeString('en-IN', { hour12: false }));
+        else setLastAutoAt(new Date().toLocaleTimeString('en-IN', { hour12: false }));
+      })
+      .catch(() => {});
   };
 
   useEffect(() => {
-    loadPicks();
-    loadPaper();
+    loadPicks(false, false);
+    loadPaper(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
     if (view === 'chain' && !chainData) {
-      loadChain(symbol, undefined);
+      loadChain(symbol, undefined, false, false);
     }
     if (view === 'paper') {
-      loadPaper();
+      loadPaper(true);
     }
+    // Auto-refresh active Options view silently (pauses when browser tab is hidden)
+    const intervalMs = view === 'chain' ? 15000 : view === 'paper' ? 10000 : 45000;
+    const id = setInterval(() => {
+      if (document.hidden) return;
+      if (view === 'picks') loadPicks(false, true);
+      else if (view === 'chain') loadChain(symbol, expiry, false, true);
+      else if (view === 'paper') loadPaper(true);
+    }, intervalMs);
+    return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view]);
+  }, [view, symbol, expiry]);
 
   const executeStrategy = async (strat: any) => {
     setExecuting(strat.id);
@@ -351,9 +387,12 @@ export const OptionsTab: React.FC = () => {
                 <h3 className="text-sm font-bold text-purple-300 flex items-center gap-2">
                   <TrendingUp className="w-4 h-4" /> Top Index Option Picks (NIFTY · BANKNIFTY · FINNIFTY)
                 </h3>
-                <button onClick={loadPicks} className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-white cursor-pointer">
-                  <RefreshCw className="w-3.5 h-3.5" /> Refresh
-                </button>
+                <div className="flex items-center gap-2">
+                  {lastAutoAt && <span className="text-[10px] font-mono text-emerald-300/85">Auto 45s · {lastAutoAt}</span>}
+                  <button onClick={() => loadPicks(true, false)} className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-white cursor-pointer">
+                    <RefreshCw className={`w-3.5 h-3.5 ${picksLoading ? 'animate-spin' : ''}`} /> Refresh
+                  </button>
+                </div>
               </div>
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
                 {picks.indexPicks.map(renderPickCard)}
@@ -380,7 +419,7 @@ export const OptionsTab: React.FC = () => {
               onChange={(e) => {
                 setSymbol(e.target.value);
                 setExpiry(undefined);
-                loadChain(e.target.value, undefined);
+                loadChain(e.target.value, undefined, false, false);
               }}
               className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs font-bold text-white"
             >
@@ -397,7 +436,7 @@ export const OptionsTab: React.FC = () => {
                 value={expiry || ''}
                 onChange={(e) => {
                   setExpiry(e.target.value);
-                  loadChain(symbol, e.target.value);
+                  loadChain(symbol, e.target.value, false, false);
                 }}
                 className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs font-mono text-white"
               >
@@ -406,11 +445,15 @@ export const OptionsTab: React.FC = () => {
             )}
 
             <button
-              onClick={() => loadChain(symbol, expiry, true)}
+              onClick={() => loadChain(symbol, expiry, true, false)}
               className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-purple-500 text-slate-950 font-bold text-xs cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${chainLoading ? 'animate-spin' : ''}`} /> Refresh Chain
             </button>
+
+            <span className="text-[10px] font-mono text-emerald-300/85">
+              Auto 15s{lastAutoAt ? ` · ${lastAutoAt}` : ''}
+            </span>
 
             {chainData && (
               <span className="ml-auto text-[10px] text-slate-400">
@@ -854,7 +897,10 @@ export const OptionsTab: React.FC = () => {
           <div className="bg-[#0e1626] border border-slate-800 rounded-2xl overflow-hidden">
             <div className="p-3.5 border-b border-slate-800 flex items-center justify-between">
               <h3 className="text-sm font-semibold text-white">Open F&amp;O Positions ({foPortfolio.openPositions.length})</h3>
-              <button onClick={loadPaper} className="text-xs text-sky-400 cursor-pointer flex items-center gap-1"><RefreshCw className="w-3 h-3" /> Refresh MTM</button>
+              <div className="flex items-center gap-2">
+                {lastAutoAt && <span className="text-[10px] font-mono text-emerald-300/85">Auto 10s · {lastAutoAt}</span>}
+                <button onClick={() => loadPaper(false)} className="text-xs text-sky-400 cursor-pointer flex items-center gap-1"><RefreshCw className="w-3 h-3" /> Refresh MTM</button>
+              </div>
             </div>
             {foPortfolio.openPositions.length === 0 ? (
               <div className="p-10 text-center text-xs text-slate-400 flex flex-col items-center gap-2">

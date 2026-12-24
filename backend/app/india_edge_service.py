@@ -18,7 +18,7 @@ from .options_engine import calculate_fno_charges
 
 _EDGE_LOCK = threading.Lock()
 _EDGE_CACHE: tuple = (0.0, None)
-EDGE_TTL_SECONDS = 300  # 5 min cache
+EDGE_TTL_SECONDS = 60  # 1 min cache for live India Edge auto-refresh
 
 GLOBAL_CUES_META = [
     {"symbol": "^GSPC", "name": "S&P 500", "group": "US", "unit": "", "weight": 0.24, "posGood": True, "indiaImpact": "Broad global risk appetite & FII equity flows"},

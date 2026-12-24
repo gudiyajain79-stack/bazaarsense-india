@@ -515,7 +515,8 @@ def portfolio_analysis(horizon: int = Query(30, ge=15, le=90), refresh: bool = F
         pid = get_active_profile_id()
         ck = f"{pid}|{horizon}"
         now = time.time()
-        if not refresh and ck in _PF_CACHE and (now - _PF_CACHE[ck][0]) < 90:
+        pf_ttl = 15 if get_india_market_status().get("is_open") else 60
+        if not refresh and ck in _PF_CACHE and (now - _PF_CACHE[ck][0]) < pf_ttl:
             return _PF_CACHE[ck][1]
         res = analyze_full_portfolio(horizon_days=horizon)
         _PF_CACHE[ck] = (now, res)
@@ -684,7 +685,8 @@ def options_picks(refresh: bool = False):
     global _OPT_PICKS_CACHE
     try:
         now = time.time()
-        if not refresh and _OPT_PICKS_CACHE[1] is not None and (now - _OPT_PICKS_CACHE[0]) < 90:
+        opt_ttl = 45 if get_india_market_status().get("is_open") else 180
+        if not refresh and _OPT_PICKS_CACHE[1] is not None and (now - _OPT_PICKS_CACHE[0]) < opt_ttl:
             return _OPT_PICKS_CACHE[1]
         res = scan_top_option_picks()
         _OPT_PICKS_CACHE = (now, res)

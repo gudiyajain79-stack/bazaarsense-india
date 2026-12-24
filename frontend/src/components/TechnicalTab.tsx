@@ -43,33 +43,62 @@ export const TechnicalTab: React.FC<Props> = ({ initialSymbol = 'RELIANCE.NS', o
   const [taLoading, setTaLoading] = useState(false);
   const [taError, setTaError] = useState('');
 
-  const loadFav = (refresh = false) => {
-    setFavLoading(true);
-    setFavError('');
+  const [lastAutoAt, setLastAutoAt] = useState<string>('');
+
+  const loadFav = (refresh = false, silent = false) => {
+    if (!silent) {
+      setFavLoading(true);
+      setFavError('');
+    }
     api
       .favorableScripts(refresh)
-      .then(setFavData)
-      .catch((e) => setFavError(e?.response?.data?.detail || e.message || 'Failed to scan intraday & swing scrips'))
-      .finally(() => setFavLoading(false));
+      .then((d) => {
+        setFavData(d);
+        setLastAutoAt(new Date().toLocaleTimeString('en-IN', { hour12: false }));
+      })
+      .catch((e) => {
+        if (!silent) setFavError(e?.response?.data?.detail || e.message || 'Failed to scan intraday & swing scrips');
+      })
+      .finally(() => {
+        if (!silent) setFavLoading(false);
+      });
   };
 
-  const loadTa = (sym = symbol, m = mode) => {
-    setTaLoading(true);
-    setTaError('');
+  const loadTa = (sym = symbol, m = mode, silent = false) => {
+    if (!silent) {
+      setTaLoading(true);
+      setTaError('');
+    }
     api
       .technicalAnalysis(sym, m)
-      .then(setTaData)
-      .catch((e) => setTaError(e?.response?.data?.detail || e.message || 'Failed to load technical analysis'))
-      .finally(() => setTaLoading(false));
+      .then((d) => {
+        setTaData(d);
+        setLastAutoAt(new Date().toLocaleTimeString('en-IN', { hour12: false }));
+      })
+      .catch((e) => {
+        if (!silent) setTaError(e?.response?.data?.detail || e.message || 'Failed to load technical analysis');
+      })
+      .finally(() => {
+        if (!silent) setTaLoading(false);
+      });
   };
 
   useEffect(() => {
-    loadFav(false);
+    loadFav(false, false);
+    const id = setInterval(() => {
+      if (!document.hidden) loadFav(false, true);
+    }, 30000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
     if (view === 'ta') {
-      loadTa(symbol, mode);
+      loadTa(symbol, mode, false);
+      const id = setInterval(() => {
+        if (!document.hidden) loadTa(symbol, mode, true);
+      }, 60000);
+      return () => clearInterval(id);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, symbol, mode]);
@@ -145,13 +174,18 @@ export const TechnicalTab: React.FC<Props> = ({ initialSymbol = 'RELIANCE.NS', o
                 </span>
               )}
             </div>
-            <button
-              onClick={() => loadFav(true)}
-              disabled={favLoading}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white cursor-pointer"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${favLoading ? 'animate-spin' : ''}`} /> Rescan 500
-            </button>
+            <div className="flex items-center gap-2">
+              {lastAutoAt && (
+                <span className="text-[10px] font-mono text-emerald-300/85">Auto 30s · {lastAutoAt}</span>
+              )}
+              <button
+                onClick={() => loadFav(true, false)}
+                disabled={favLoading}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${favLoading ? 'animate-spin' : ''}`} /> Rescan 500
+              </button>
+            </div>
           </div>
 
           {favError && <div className="bg-rose-500/10 border border-rose-500/35 text-rose-200 rounded-2xl p-4 text-xs">{favError}</div>}

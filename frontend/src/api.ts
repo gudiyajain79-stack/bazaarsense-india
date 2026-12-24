@@ -181,8 +181,8 @@ export const api = {
     const { data } = await http.post<any>('/india-edge/position-sizer', payload);
     return data;
   },
-  optionsPicks: async () => {
-    const { data } = await http.get<any>('/options/picks', { timeout: 60000 });
+  optionsPicks: async (refresh = false) => {
+    const { data } = await http.get<any>('/options/picks', { params: { refresh }, timeout: 60000 });
     return data;
   },
   optionsChain: async (symbol: string, expiry?: string, refresh = false) => {

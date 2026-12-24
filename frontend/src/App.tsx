@@ -86,7 +86,15 @@ export function App() {
   const [showBreeze, setShowBreeze] = useState(false);
   const [customProfileInput, setCustomProfileInput] = useState('');
   const lastSeqRef = React.useRef<number>(0);
+  const lastPfAutoRef = React.useRef<number>(0);
+  const tabRef = React.useRef<MainTab>(tab);
+  const subTabRef = React.useRef<MoreSubTab>(subTab);
   const prevPricesRef = React.useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    tabRef.current = tab;
+    subTabRef.current = subTab;
+  }, [tab, subTab]);
 
   useEffect(() => {
     const id = setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 1000);
@@ -190,12 +198,21 @@ export function App() {
               setFeedSource(msg.feedSource);
               setBreezeLive(msg.feedSource === 'Breeze Live');
             }
-            // Trigger clean portfolio refresh whenever upstream real NSE/Yahoo/Breeze data advances
+            // Trigger clean portfolio refresh at most every 15s whenever upstream real NSE/Yahoo/Breeze data advances
             if (typeof msg.seq === 'number' && msg.seq > lastSeqRef.current) {
               const first = lastSeqRef.current === 0;
               lastSeqRef.current = msg.seq;
-              if (!first && msg.market?.is_open) {
-                loadPortfolio(horizon);
+              const nowMs = Date.now();
+              if (
+                !first &&
+                !document.hidden &&
+                msg.market?.is_open &&
+                nowMs - lastPfAutoRef.current >= 15000
+              ) {
+                lastPfAutoRef.current = nowMs;
+                if (tabRef.current === 'more' && (subTabRef.current === 'portfolio' || subTabRef.current === 'trade')) {
+                  loadPortfolio(horizon);
+                }
               }
             }
           } catch {

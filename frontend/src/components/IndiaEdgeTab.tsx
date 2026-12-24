@@ -34,30 +34,37 @@ export const IndiaEdgeTab: React.FC = () => {
   const [plan, setPlan] = useState<any | null>(null);
   const [calcLoading, setCalcLoading] = useState(false);
 
-  const loadPulse = async (force = false) => {
-    if (force) setRefreshing(true);
-    else setLoading(true);
-    setError(null);
+  const [lastAutoAt, setLastAutoAt] = useState<string>('');
+
+  const loadPulse = async (force = false, silent = false) => {
+    if (!silent) {
+      if (force) setRefreshing(true);
+      else setLoading(true);
+      setError(null);
+    }
     try {
       const data = await api.indiaEdgePulse(force);
       setPulse(data);
+      setLastAutoAt(new Date().toLocaleTimeString('en-IN', { hour12: false }));
     } catch (e: any) {
-      setError(e?.response?.data?.detail || e?.message || 'Failed to load India Edge pulse');
+      if (!silent) setError(e?.response?.data?.detail || e?.message || 'Failed to load India Edge pulse');
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (!silent) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   };
 
-  const loadTax = async () => {
-    setLoadingTax(true);
+  const loadTax = async (silent = false) => {
+    if (!silent) setLoadingTax(true);
     try {
       const data = await api.indiaEdgeTaxReport();
       setTax(data);
     } catch {
-      setTax(null);
+      if (!silent) setTax(null);
     } finally {
-      setLoadingTax(false);
+      if (!silent) setLoadingTax(false);
     }
   };
 
@@ -82,9 +89,15 @@ export const IndiaEdgeTab: React.FC = () => {
   };
 
   useEffect(() => {
-    loadPulse(false);
-    loadTax();
+    loadPulse(false, false);
+    loadTax(false);
     runSizer();
+    const id = setInterval(() => {
+      if (document.hidden) return;
+      loadPulse(false, true);
+      loadTax(true);
+    }, 60000);
+    return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -114,17 +127,22 @@ export const IndiaEdgeTab: React.FC = () => {
             Global Cues (USD/INR, Brent, US Futures) · NSE Sector Rotation (RRG) · Market Breadth · Budget 2024+ Tax Harvester · Exact Position Sizer · F&amp;O Guardrails
           </p>
         </div>
-        <button
-          onClick={() => {
-            loadPulse(true);
-            loadTax();
-          }}
-          disabled={refreshing}
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 hover:border-sky-500/60 text-xs font-semibold text-slate-200 cursor-pointer"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-sky-400' : ''}`} />
-          Refresh Pulse
-        </button>
+        <div className="flex items-center gap-2">
+          {lastAutoAt && (
+            <span className="text-[10px] font-mono text-emerald-300/85">Auto 60s · {lastAutoAt}</span>
+          )}
+          <button
+            onClick={() => {
+              loadPulse(true, false);
+              loadTax(false);
+            }}
+            disabled={refreshing}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 hover:border-sky-500/60 text-xs font-semibold text-slate-200 cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin text-sky-400' : ''}`} />
+            Refresh Pulse
+          </button>
+        </div>
       </div>
 
       {error && (

@@ -21,7 +21,7 @@ USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36
 
 _NEWS_LOCK = threading.Lock()
 _NEWS_CACHE: Dict[str, Tuple[float, dict]] = {}
-NEWS_TTL_SECONDS = 300  # 5 minutes
+NEWS_TTL_SECONDS = 120  # 2 minutes for live news auto-refresh
 
 # Domain-tuned Indian equity lexicon (weighted)
 BULLISH_TERMS: Dict[str, float] = {

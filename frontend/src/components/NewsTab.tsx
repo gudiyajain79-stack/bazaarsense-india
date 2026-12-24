@@ -26,16 +26,28 @@ export const NewsTab: React.FC = () => {
   const [finnhub, setFinnhub] = useState('');
   const [keyStatus, setKeyStatus] = useState('');
 
-  const load = (sym = activeSym, search = q, refresh = false) => {
-    setLoading(true);
+  const [lastAutoAt, setLastAutoAt] = useState<string>('');
+
+  const load = (sym = activeSym, search = q, refresh = false, silent = false) => {
+    if (!silent) setLoading(true);
     api
       .news({ symbol: sym || undefined, q: !sym && search ? search : undefined, refresh })
-      .then(setData)
-      .finally(() => setLoading(false));
+      .then((d) => {
+        setData(d);
+        setLastAutoAt(new Date().toLocaleTimeString('en-IN', { hour12: false }));
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!silent) setLoading(false);
+      });
   };
 
   useEffect(() => {
-    load(activeSym, q, false);
+    load(activeSym, q, false, false);
+    const id = setInterval(() => {
+      if (!document.hidden) load(activeSym, q, false, true);
+    }, 120000);
+    return () => clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSym]);
 
@@ -96,8 +108,9 @@ export const NewsTab: React.FC = () => {
               className="bg-slate-900 border border-slate-700 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white focus:outline-none focus:border-sky-500"
             />
           </div>
-          <button type="button" onClick={() => load(activeSym, q, true)} className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer" title="Refresh live feeds">
+          <button type="button" onClick={() => load(activeSym, q, true, false)} className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-mono cursor-pointer" title={`Auto-refreshes every 2 min${lastAutoAt ? ` • Last: ${lastAutoAt}` : ''}`}>
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span className="text-emerald-300/85 hidden sm:inline">Auto 2m{lastAutoAt ? ` · ${lastAutoAt}` : ''}</span>
           </button>
           <button type="button" onClick={() => setShowKeys(!showKeys)} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-500/20 border border-indigo-500/35 text-indigo-200 text-xs font-medium cursor-pointer">
             <KeyRound className="w-3.5 h-3.5" /> API Keys
