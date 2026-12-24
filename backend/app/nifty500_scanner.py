@@ -881,6 +881,8 @@ def _run_nifty500_scan(ttl_sec: int, is_open: bool) -> dict:
             "declining": b["declining"],
             "rsVsNifty20d": rs_20,
             "rsMom5d": rs_5,
+            "rsRatio": _safe(100.0 + rs_20, 100.0, 2),
+            "rsMomentum": _safe(100.0 + rs_5, 100.0, 2),
             "quadrant": quad,
             "topPicks": top_picks_sec,
         })

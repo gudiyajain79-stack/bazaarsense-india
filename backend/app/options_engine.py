@@ -222,6 +222,72 @@ def _compute_max_pain(rows: List[dict]) -> float:
     return float(best_strike)
 
 
+def _compute_gex_and_parity(rows: List[dict], spot: float, atm_row: dict, lot_size: int) -> dict:
+    """
+    Compute dealer Gamma Exposure (GEX) profile, Zero-Gamma Flip level, and Put-Call Parity
+    Synthetic Future — inspired by OpenAlgo's gex_service & synthetic_future_service.
+    """
+    total_ce_gex = 0.0
+    total_pe_gex = 0.0
+    for r in rows:
+        ce_oi = float(r["ce"].get("oi") or 0)
+        pe_oi = float(r["pe"].get("oi") or 0)
+        ce_g = float(r["ce"].get("gamma") or 0)
+        pe_g = float(r["pe"].get("gamma") or 0)
+        ce_gex = round(ce_oi * ce_g * lot_size * spot * 0.01 / 1e7, 2)
+        pe_gex = round(pe_oi * pe_g * lot_size * spot * 0.01 / 1e7, 2)
+        net_gex = round(ce_gex - pe_gex, 2)
+        r["ceGex"] = ce_gex
+        r["peGex"] = pe_gex
+        r["gex"] = net_gex
+        total_ce_gex += ce_gex
+        total_pe_gex += pe_gex
+
+    total_net_gex = round(total_ce_gex - total_pe_gex, 2)
+
+    # Locate Zero-Gamma Flip strike (sign change in net GEX closest to spot)
+    sorted_rows = sorted(rows, key=lambda x: x["strike"])
+    flip_candidates: List[float] = []
+    for i in range(len(sorted_rows) - 1):
+        g1 = float(sorted_rows[i].get("gex") or 0.0)
+        g2 = float(sorted_rows[i + 1].get("gex") or 0.0)
+        k1 = float(sorted_rows[i]["strike"])
+        k2 = float(sorted_rows[i + 1]["strike"])
+        if g1 == 0.0 and g2 != 0.0:
+            flip_candidates.append(k1)
+        elif (g1 < 0 < g2) or (g1 > 0 > g2):
+            frac = abs(g1) / max(abs(g1) + abs(g2), 1e-9)
+            flip_candidates.append(round(k1 + frac * (k2 - k1), 1))
+    zero_gamma_flip = min(flip_candidates, key=lambda fk: abs(fk - spot)) if flip_candidates else None
+
+    if total_net_gex >= 0:
+        gamma_regime = "POSITIVE GAMMA"
+        gamma_implication = "Dealers dampen volatility — buy dips & sell rallies near walls (pinning regime)."
+    else:
+        gamma_regime = "NEGATIVE GAMMA"
+        gamma_implication = "Dealers amplify moves — expect faster breakouts & wider swings."
+
+    # Put-Call Parity Synthetic Future: F = K + C - P (at ATM)
+    atm_k = float(atm_row["strike"])
+    atm_ce = float(atm_row["ce"].get("ltp") or 0.0)
+    atm_pe = float(atm_row["pe"].get("ltp") or 0.0)
+    syn_future = round(atm_k + atm_ce - atm_pe, 2)
+    syn_basis = round(syn_future - spot, 2)
+    syn_basis_pct = round((syn_basis / max(spot, 1e-6)) * 100.0, 2)
+
+    return {
+        "totalCeGex": round(total_ce_gex, 2),
+        "totalPeGex": round(total_pe_gex, 2),
+        "totalNetGex": total_net_gex,
+        "zeroGammaFlip": zero_gamma_flip,
+        "gammaRegime": gamma_regime,
+        "gammaImplication": gamma_implication,
+        "syntheticFuture": syn_future,
+        "syntheticBasis": syn_basis,
+        "syntheticBasisPct": syn_basis_pct,
+    }
+
+
 def _compute_synthetic_chain(info: Dict, expiry: Optional[str] = None) -> dict:
     """Fallback BSM chain calibrated on live Yahoo spot + live India VIX + volatility skew."""
     vix = fetch_india_vix()
@@ -259,15 +325,22 @@ def _compute_synthetic_chain(info: Dict, expiry: Optional[str] = None) -> dict:
         iv_pe = max(8.0, base_iv * (1.0 - 1.3 * moneyness + 2.8 * moneyness * moneyness))
         cg = bsm_price_greeks(spot, k, t_yr, iv_ce / 100.0, "CE")
         pg = bsm_price_greeks(spot, k, t_yr, iv_pe / 100.0, "PE")
+        # Indicative bell-curve OI weights so fallback GEX & walls remain instructive when NSE blocks cloud IPs
+        base_oi = 120000 if info["type"] == "Indices" else 8000
+        ce_oi_proxy = int(base_oi * math.exp(-((m - 2.0) ** 2) / 14.0))
+        pe_oi_proxy = int(base_oi * math.exp(-((m + 2.0) ** 2) / 14.0))
         rows.append({
             "strike": k,
-            "ce": {"ltp": cg["price"], "iv": round(iv_ce, 2), "oi": 0, "chgOi": 0, "vol": 0, "buildup": "Model", **cg},
-            "pe": {"ltp": pg["price"], "iv": round(iv_pe, 2), "oi": 0, "chgOi": 0, "vol": 0, "buildup": "Model", **pg},
+            "ce": {"ltp": cg["price"], "iv": round(iv_ce, 2), "oi": ce_oi_proxy, "chgOi": 0, "vol": 0, "buildup": "Model", **cg},
+            "pe": {"ltp": pg["price"], "iv": round(iv_pe, 2), "oi": pe_oi_proxy, "chgOi": 0, "vol": 0, "buildup": "Model", **pg},
             "gex": 0.0,
         })
 
     atm_row = min(rows, key=lambda r: abs(r["strike"] - spot))
     atm_straddle = round(atm_row["ce"]["ltp"] + atm_row["pe"]["ltp"], 2)
+    gex_stats = _compute_gex_and_parity(rows, spot, atm_row, info["lotSize"])
+    total_ce_oi = sum(r["ce"]["oi"] for r in rows)
+    total_pe_oi = sum(r["pe"]["oi"] for r in rows)
     return {
         "symbol": info["symbol"],
         "name": info["name"],
@@ -285,15 +358,16 @@ def _compute_synthetic_chain(info: Dict, expiry: Optional[str] = None) -> dict:
         "atmIv": round((atm_row["ce"]["iv"] + atm_row["pe"]["iv"]) / 2.0, 2),
         "atmStraddle": atm_straddle,
         "expectedMovePct": round(atm_straddle / spot * 100.0, 2),
-        "pcrOi": 1.0,
+        "pcrOi": round(total_pe_oi / max(total_ce_oi, 1), 2),
         "pcrVol": 1.0,
         "maxPain": atm_row["strike"],
-        "callWall": atm_row["strike"] + 2 * step,
-        "putWall": atm_row["strike"] - 2 * step,
+        "callWall": max(rows, key=lambda r: r["ce"]["oi"])["strike"],
+        "putWall": max(rows, key=lambda r: r["pe"]["oi"])["strike"],
         "ivSkew": round(atm_row["pe"]["iv"] - atm_row["ce"]["iv"], 2),
         "vrp": round(((atm_row["ce"]["iv"] + atm_row["pe"]["iv"]) / 2.0) - hv20, 2),
-        "totalCeOi": 0,
-        "totalPeOi": 0,
+        "totalCeOi": total_ce_oi,
+        "totalPeOi": total_pe_oi,
+        **gex_stats,
         "chain": rows,
         "updatedAt": datetime.now(IST).strftime("%d %b %Y, %H:%M:%S IST"),
     }
@@ -459,6 +533,7 @@ def fetch_option_chain(symbol: str = "NIFTY", expiry: Optional[str] = None, forc
         otm_pe = min(near_chain, key=lambda r: abs(r["strike"] - spot * 0.97))
         otm_ce = min(near_chain, key=lambda r: abs(r["strike"] - spot * 1.03))
         iv_skew = round(otm_pe["pe"]["iv"] - otm_ce["ce"]["iv"], 2)
+        gex_stats = _compute_gex_and_parity(near_chain, spot, atm_row, info["lotSize"])
 
         payload = {
             "symbol": sym,
@@ -486,6 +561,7 @@ def fetch_option_chain(symbol: str = "NIFTY", expiry: Optional[str] = None, forc
             "vrp": round(atm_iv - hv20, 2),
             "totalCeOi": total_ce_oi,
             "totalPeOi": total_pe_oi,
+            **gex_stats,
             "chain": near_chain,
             "updatedAt": datetime.now(IST).strftime("%d %b %Y, %H:%M:%S IST"),
         }

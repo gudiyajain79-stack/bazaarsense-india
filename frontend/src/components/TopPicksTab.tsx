@@ -23,6 +23,18 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { api } from '../api';
+import {
+  CartesianGrid,
+  Cell,
+  ReferenceLine,
+  ResponsiveContainer,
+  Scatter,
+  ScatterChart,
+  Tooltip,
+  XAxis,
+  YAxis,
+  ZAxis,
+} from 'recharts';
 import type { PickItem, SectorSummaryItem, TopPicksResponse } from '../types';
 import { formatINR, formatPct, sentimentBadgeClass, toneClass } from '../utils/format';
 
@@ -536,9 +548,96 @@ export const TopPicksTab: React.FC<Props> = ({ onSelectStockChart, onAskAdvisor,
             </div>
           </div>
 
-          {/* VIEW A: BY SECTOR GRID (All 20 official NSE industries!) */}
-          {activeCategory === 'sectors' && (
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+          {/* VIEW A: BY SECTOR RRG MAP + GRID (All 20 official NSE industries!) */}
+          {activeCategory === 'sectors' && (() => {
+            const rrgData = (data.sectorSummary || []).map((s) => ({
+              ...s,
+              x: s.rsRatio ?? Number((100 + s.rsVsNifty20d).toFixed(2)),
+              y: s.rsMomentum ?? Number((100 + s.rsMom5d).toFixed(2)),
+              z: Math.max(8, s.count),
+            }));
+            const quadColor = (q: SectorSummaryItem['quadrant']) =>
+              q === 'LEADING' ? '#10b981' : q === 'IMPROVING' ? '#38bdf8' : q === 'WEAKENING' ? '#f59e0b' : '#f43f5e';
+            return (
+            <div className="space-y-4">
+              {rrgData.length > 0 && (
+                <div className="bg-[#0e1626] border border-slate-800 rounded-2xl p-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-extrabold text-white">Sector Relative Rotation Map (RRG vs NIFTY 50)</h3>
+                      <p className="text-[11px] text-slate-400">
+                        X-axis: <strong>RS-Ratio</strong> (1M strength vs NIFTY 50, base 100) · Y-axis: <strong>RS-Momentum</strong> (1W acceleration, base 100). Click any dot to filter its stocks.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+                      {(['LEADING', 'IMPROVING', 'WEAKENING', 'LAGGING'] as const).map((q) => (
+                        <span key={q} className={`px-2 py-0.5 rounded-full border ${quadBadgeClass(q)}`}>{q}</span>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="h-[260px]">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <ScatterChart margin={{ top: 14, right: 20, bottom: 10, left: 4 }}>
+                        <CartesianGrid stroke="#172236" strokeDasharray="3 3" />
+                        <XAxis
+                          type="number"
+                          dataKey="x"
+                          name="RS-Ratio"
+                          domain={['dataMin - 1.5', 'dataMax + 1.5']}
+                          tick={{ fill: '#94a3b8', fontSize: 10 }}
+                          tickFormatter={(v) => Number(v).toFixed(1)}
+                        />
+                        <YAxis
+                          type="number"
+                          dataKey="y"
+                          name="RS-Momentum"
+                          domain={['dataMin - 1.0', 'dataMax + 1.0']}
+                          tick={{ fill: '#94a3b8', fontSize: 10 }}
+                          width={40}
+                          tickFormatter={(v) => Number(v).toFixed(1)}
+                        />
+                        <ZAxis type="number" dataKey="z" range={[90, 320]} />
+                        <ReferenceLine x={100} stroke="#64748b" strokeDasharray="4 4" label={{ value: 'NIFTY (100)', position: 'top', fill: '#94a3b8', fontSize: 9 }} />
+                        <ReferenceLine y={100} stroke="#64748b" strokeDasharray="4 4" />
+                        <Tooltip
+                          cursor={{ strokeDasharray: '3 3', stroke: '#475569' }}
+                          content={({ active, payload }) => {
+                            if (!active || !payload?.length) return null;
+                            const d = payload[0].payload as SectorSummaryItem & { x: number; y: number };
+                            return (
+                              <div className="bg-[#0b1220] border border-slate-700 rounded-xl p-2.5 text-[11px] space-y-1 shadow-xl">
+                                <p className="font-bold text-white flex items-center gap-1.5">
+                                  {d.sector}
+                                  <span className={`px-1.5 py-0.2 rounded text-[9px] border ${quadBadgeClass(d.quadrant)}`}>{d.quadrant}</span>
+                                </p>
+                                <p className="font-mono text-slate-300">RS-Ratio: <b>{d.x}</b> · RS-Mom: <b>{d.y}</b></p>
+                                <p className="font-mono text-slate-400">
+                                  1M: <b className={toneClass(d.avgRet20d)}>{formatPct(d.avgRet20d, 1)}</b> · 1W: <b className={toneClass(d.avgRet5d)}>{formatPct(d.avgRet5d, 1)}</b> · {d.count} stocks
+                                </p>
+                                {d.topPicks?.[0] && (
+                                  <p className="text-emerald-300 text-[10px]">Top pick: <b>{d.topPicks[0].short}</b> ({d.topPicks[0].shortAnswer})</p>
+                                )}
+                              </div>
+                            );
+                          }}
+                        />
+                        <Scatter
+                          data={rrgData}
+                          onClick={(pt: any) => {
+                            if (pt?.sector) scrollToTableWithSector(pt.sector);
+                          }}
+                          className="cursor-pointer"
+                        >
+                          {rrgData.map((entry) => (
+                            <Cell key={entry.sector} fill={quadColor(entry.quadrant)} fillOpacity={0.85} stroke="#080d16" strokeWidth={1.5} />
+                          ))}
+                        </Scatter>
+                      </ScatterChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              )}
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
               {(data.sectorSummary || []).map((sec) => (
                 <div
                   key={sec.sector}
@@ -602,8 +701,10 @@ export const TopPicksTab: React.FC<Props> = ({ onSelectStockChart, onAskAdvisor,
                   </div>
                 </div>
               ))}
+              </div>
             </div>
-          )}
+            );
+          })()}
 
           {/* VIEW B: TOP 6 CARDS FOR SELECTED CATEGORY */}
           {activeCategory !== 'sectors' && (

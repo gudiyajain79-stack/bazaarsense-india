@@ -4,6 +4,7 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Cell,
   ComposedChart,
   Legend,
   Line,
@@ -522,6 +523,87 @@ export const OptionsTab: React.FC = () => {
                   </div>
                 </div>
               </div>
+
+              {/* OpenAlgo-style Dealer Gamma Exposure (GEX) & Put-Call Parity Synthetic Future */}
+              {(() => {
+                const cs = chainData.chainSummary as any;
+                const netGex = Number(cs.totalNetGex ?? 0);
+                const isPosGamma = netGex >= 0;
+                const flip = cs.zeroGammaFlip as number | null | undefined;
+                const synFut = Number(cs.syntheticFuture ?? cs.spotPrice);
+                const synBasis = Number(cs.syntheticBasis ?? 0);
+                const synBasisPct = Number(cs.syntheticBasisPct ?? 0);
+                return (
+                  <div className="bg-[#0e1626] border border-slate-800 rounded-2xl p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                          Dealer Gamma Exposure (GEX) &amp; Synthetic Future
+                          <span
+                            className={`text-[10px] px-2 py-0.5 rounded-full border font-bold ${
+                              isPosGamma
+                                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                                : 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                            }`}
+                          >
+                            {cs.gammaRegime || (isPosGamma ? 'POSITIVE GAMMA' : 'NEGATIVE GAMMA')}
+                          </span>
+                          {!cs.isLiveNse && (
+                            <span className="text-[9px] px-2 py-0.5 rounded-full border border-amber-500/35 bg-amber-500/10 text-amber-200 font-semibold">
+                              BSM Model Fallback
+                            </span>
+                          )}
+                        </h3>
+                        <p className="text-[11px] text-slate-400 mt-0.5">
+                          {cs.gammaImplication || 'Positive GEX dampens moves near walls; negative GEX accelerates breakouts.'}
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center font-mono text-[10px]">
+                        <div className="bg-slate-950/70 border border-slate-800 rounded-xl px-2.5 py-1.5">
+                          <span className="text-slate-400 uppercase font-sans text-[9px]">Net GEX</span>
+                          <p className={`font-bold text-xs ${isPosGamma ? 'text-emerald-300' : 'text-rose-300'}`}>
+                            {netGex >= 0 ? '+' : ''}₹{netGex.toFixed(1)}Cr
+                          </p>
+                        </div>
+                        <div className="bg-slate-950/70 border border-slate-800 rounded-xl px-2.5 py-1.5">
+                          <span className="text-slate-400 uppercase font-sans text-[9px]">Zero-Gamma Flip</span>
+                          <p className="font-bold text-xs text-amber-300">{flip ? formatINR(flip, 0) : '—'}</p>
+                        </div>
+                        <div className="bg-slate-950/70 border border-slate-800 rounded-xl px-2.5 py-1.5">
+                          <span className="text-slate-400 uppercase font-sans text-[9px]">Synthetic Future</span>
+                          <p className="font-bold text-xs text-sky-300">{formatINR(synFut, 1)}</p>
+                        </div>
+                        <div className="bg-slate-950/70 border border-slate-800 rounded-xl px-2.5 py-1.5">
+                          <span className="text-slate-400 uppercase font-sans text-[9px]">Parity Basis</span>
+                          <p className={`font-bold text-xs ${toneClass(synBasis)}`}>
+                            {synBasis >= 0 ? '+' : ''}{synBasis.toFixed(1)} ({synBasisPct >= 0 ? '+' : ''}{synBasisPct.toFixed(2)}%)
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="h-[165px]">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart data={chainData.chain}>
+                          <CartesianGrid stroke="#172236" strokeDasharray="3 3" />
+                          <XAxis dataKey="strike" tick={{ fill: '#94a3b8', fontSize: 9 }} />
+                          <YAxis tick={{ fill: '#94a3b8', fontSize: 9 }} width={40} tickFormatter={(v) => `${Number(v).toFixed(0)}`} />
+                          <Tooltip
+                            contentStyle={{ backgroundColor: '#0b1220', borderColor: '#1e293b', borderRadius: 10, fontSize: 11 }}
+                            formatter={(v: unknown) => [`₹${Number(v).toFixed(2)} Cr`, 'Net GEX']}
+                          />
+                          <ReferenceLine y={0} stroke="#64748b" />
+                          <Bar dataKey="gex" name="Net GEX (₹ Cr)" radius={[3, 3, 0, 0]}>
+                            {chainData.chain.map((row: any) => (
+                              <Cell key={row.strike} fill={Number(row.gex || 0) >= 0 ? '#10b981' : '#f43f5e'} />
+                            ))}
+                          </Bar>
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Full Live Option Chain Table with 1-Click Buy/Sell */}
               <div className="bg-[#0e1626] border border-slate-800 rounded-2xl overflow-hidden">

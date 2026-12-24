@@ -162,7 +162,10 @@ def get_symbol_meta(symbol: str) -> Dict:
 
 
 def get_india_market_status() -> Dict:
+    from .trading_calendar import holiday_name, next_trading_day, special_session_name
+
     now = datetime.now(IST)
+    today = now.date()
     weekday = now.weekday()  # 0=Mon, 6=Sun
     mins = now.hour * 60 + now.minute
     pre_open_start = 9 * 60
@@ -170,31 +173,41 @@ def get_india_market_status() -> Dict:
     close_end = 15 * 60 + 30
     post_close_end = 16 * 60
 
-    if weekday >= 5:
+    hol = holiday_name(today)
+    special = special_session_name(today)
+    next_td = next_trading_day(today).strftime("%d %b %Y")
+
+    if hol:
+        state = "HOLIDAY"
+        label = f"NSE/BSE Holiday — {hol} (Next: {next_td})"
+        is_open = False
+    elif weekday >= 5 and not special:
         state = "CLOSED"
-        label = "Weekend — NSE/BSE Closed"
+        label = f"Weekend — NSE/BSE Closed (Next: {next_td})"
         is_open = False
     elif pre_open_start <= mins < open_start:
         state = "PRE_OPEN"
-        label = "NSE Pre-Open Session (09:00–09:15 IST)"
+        label = f"{special + ' · ' if special else ''}NSE Pre-Open Session (09:00–09:15 IST)"
         is_open = False
     elif open_start <= mins <= close_end:
         state = "OPEN"
-        label = "Live Trading Session (09:15–15:30 IST)"
+        label = f"{special + ' · ' if special else ''}Live Trading Session (09:15–15:30 IST)"
         is_open = True
     elif close_end < mins <= post_close_end:
         state = "POST_CLOSE"
-        label = "Post-Close Session (15:30–16:00 IST)"
+        label = f"{special + ' · ' if special else ''}Post-Close Session (15:30–16:00 IST)"
         is_open = False
     else:
         state = "CLOSED"
-        label = "After Hours — Market Closed (Next: 09:15 IST)"
+        label = f"After Hours — Market Closed (Next: {next_td} 09:15 IST)"
         is_open = False
 
     return {
         "state": state,
         "label": label,
         "is_open": is_open,
+        "holiday": hol,
+        "next_trading_day": next_td,
         "ist_time": now.strftime("%d %b %Y, %H:%M:%S IST"),
         "exchange_hours": "Mon–Fri · 09:15 to 15:30 IST",
     }

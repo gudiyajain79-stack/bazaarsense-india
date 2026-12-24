@@ -454,6 +454,8 @@ export interface SectorSummaryItem {
   declining: number;
   rsVsNifty20d: number;
   rsMom5d: number;
+  rsRatio?: number;
+  rsMomentum?: number;
   quadrant: 'LEADING' | 'IMPROVING' | 'WEAKENING' | 'LAGGING';
   topPicks: SectorTopPick[];
 }
