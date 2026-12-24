@@ -245,6 +245,17 @@ def picks_nifty500(
             rows = [r for r in rows if ql in r["short"] or ql in r["name"].upper() or ql in r.get("sector", "").upper()]
         return {
             "updatedAt": scan["updatedAt"],
+            "updatedAtShort": scan.get("updatedAtShort"),
+            "updatedAtEpoch": scan.get("updatedAtEpoch"),
+            "latestPriceTimeIst": scan.get("latestPriceTimeIst"),
+            "latestPriceTimeEpoch": scan.get("latestPriceTimeEpoch"),
+            "scanSeq": scan.get("scanSeq"),
+            "scanIntervalSec": scan.get("scanIntervalSec"),
+            "nextScanEpoch": scan.get("nextScanEpoch"),
+            "marketIsOpen": scan.get("marketIsOpen"),
+            "pricesChangedCount": scan.get("pricesChangedCount", 0),
+            "lastPriceChangeAt": scan.get("lastPriceChangeAt"),
+            "lastPriceChangeEpoch": scan.get("lastPriceChangeEpoch"),
             "scanDurationSec": scan.get("scanDurationSec"),
             "indiaVix": scan["indiaVix"],
             "universeSource": scan.get("universeSource"),
@@ -905,6 +916,21 @@ async def _upstream_market_poller():
         await asyncio.sleep(interval)
 
 
+async def _nifty500_auto_scanner():
+    """Continuously rescans all 500 NIFTY 500 stocks every 60s during live NSE trading hours (15m when closed)."""
+    from .nifty500_scanner import SNAPSHOT_TTL_CLOSED_SECONDS, SNAPSHOT_TTL_OPEN_SECONDS, scan_nifty500_all_categories
+    await asyncio.sleep(3.0)
+    while True:
+        try:
+            status = get_india_market_status()
+            is_open = bool(status.get("is_open"))
+            await asyncio.to_thread(scan_nifty500_all_categories, is_open)
+            sleep_sec = float(SNAPSHOT_TTL_OPEN_SECONDS if is_open else SNAPSHOT_TTL_CLOSED_SECONDS)
+        except Exception:
+            sleep_sec = 30.0
+        await asyncio.sleep(sleep_sec)
+
+
 @app.on_event("startup")
 async def start_live_poller():
     global _POLLER_STARTED
@@ -913,10 +939,12 @@ async def start_live_poller():
         from .breeze_service import auto_connect_from_env
         asyncio.create_task(asyncio.to_thread(auto_connect_from_env))
         asyncio.create_task(_upstream_market_poller())
+        asyncio.create_task(_nifty500_auto_scanner())
 
 
 @app.get("/api/market/live-snapshot")
 def live_snapshot():
+    from .nifty500_scanner import get_scan_meta
     now_ist = datetime.now(IST)
     return {
         "seq": _LIVE_STATE["seq"],
@@ -929,11 +957,13 @@ def live_snapshot():
         "lastPriceChangeAt": _LIVE_STATE.get("lastPriceChangeAt"),
         "lastPriceChangeEpoch": _LIVE_STATE.get("lastPriceChangeEpoch", 0.0),
         "lastPriceChangeSummary": _LIVE_STATE.get("lastPriceChangeSummary"),
+        "nifty500": get_scan_meta(),
     }
 
 
 @app.websocket("/api/ws/live")
 async def ws_live(websocket: WebSocket, interval_ms: int = 100):
+    from .nifty500_scanner import get_scan_meta
     await websocket.accept()
     sleep_sec = max(0.1, min(10.0, float(interval_ms) / 1000.0))
     try:
@@ -951,6 +981,7 @@ async def ws_live(websocket: WebSocket, interval_ms: int = 100):
                 "lastPriceChangeAt": _LIVE_STATE.get("lastPriceChangeAt"),
                 "lastPriceChangeEpoch": _LIVE_STATE.get("lastPriceChangeEpoch", 0.0),
                 "lastPriceChangeSummary": _LIVE_STATE.get("lastPriceChangeSummary"),
+                "nifty500": get_scan_meta(),
             }
             await websocket.send_json(payload)
             await asyncio.sleep(sleep_sec)

@@ -15,7 +15,7 @@ from .quant_engine import analyze_stock
 from .universe_service import lookup_stock_in_universe
 
 SCREENER_CACHE_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "screener_cache.json")
-SCREENER_TTL_SECONDS = 1800  # 30 min cache for blazing fast repeat loads & low RAM
+SCREENER_TTL_SECONDS = 60  # Match NIFTY 500 60s live rescan cadence during market hours
 _CACHE_LOCK = threading.Lock()
 _SCREENER_CACHE: Optional[tuple] = None
 
@@ -214,14 +214,21 @@ def get_top_picks(top_n: int = 5, refresh: bool = False, api_keys: Optional[Dict
     global _SCREENER_CACHE
     now = time.time()
 
-    with _CACHE_LOCK:
-        if not refresh and _SCREENER_CACHE and (now - _SCREENER_CACHE[0]) < SCREENER_TTL_SECONDS:
-            base = _SCREENER_CACHE[1]
-            return {**base, "topPicks": base["categories"]["overall"][:top_n]}
-
     from .nifty500_scanner import scan_nifty500_all_categories
 
     scan = scan_nifty500_all_categories(force_refresh=refresh)
+    scan_epoch = float(scan.get("updatedAtEpoch") or 0.0)
+
+    with _CACHE_LOCK:
+        if (
+            not refresh
+            and _SCREENER_CACHE
+            and float(_SCREENER_CACHE[1].get("updatedAtEpoch") or 0.0) == scan_epoch
+            and (now - _SCREENER_CACHE[0]) < SCREENER_TTL_SECONDS
+        ):
+            base = _SCREENER_CACHE[1]
+            return {**base, "topPicks": base["categories"]["overall"][:top_n]}
+
     # Shallow copy top finalists so we can attach live Indian news sentiment without mutating shared list unexpectedly
     overall_top = [dict(x) for x in scan["categories"]["overall"][:max(top_n, 6)]]
 
@@ -252,6 +259,17 @@ def get_top_picks(top_n: int = 5, refresh: bool = False, api_keys: Optional[Dict
 
     payload = {
         "updatedAt": scan["updatedAt"],
+        "updatedAtShort": scan.get("updatedAtShort"),
+        "updatedAtEpoch": scan.get("updatedAtEpoch"),
+        "latestPriceTimeIst": scan.get("latestPriceTimeIst"),
+        "latestPriceTimeEpoch": scan.get("latestPriceTimeEpoch"),
+        "scanSeq": scan.get("scanSeq"),
+        "scanIntervalSec": scan.get("scanIntervalSec"),
+        "nextScanEpoch": scan.get("nextScanEpoch"),
+        "marketIsOpen": scan.get("marketIsOpen"),
+        "pricesChangedCount": scan.get("pricesChangedCount", 0),
+        "lastPriceChangeAt": scan.get("lastPriceChangeAt"),
+        "lastPriceChangeEpoch": scan.get("lastPriceChangeEpoch"),
         "scanDurationSec": scan.get("scanDurationSec"),
         "indiaVix": scan["indiaVix"],
         "universeSource": scan.get("universeSource"),

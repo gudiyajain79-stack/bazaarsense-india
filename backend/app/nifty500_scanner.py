@@ -7,19 +7,48 @@ import os
 import threading
 import time
 from datetime import datetime
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
-from .india_data import IST, calculate_indian_charges
+from .india_data import IST, calculate_indian_charges, get_india_market_status
 from .market_service import fetch_closes_batch, fetch_india_vix
 from .universe_service import get_nifty500_source, load_nifty500_universe
 
 SNAPSHOT_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "data", "nifty500_snapshot.json.gz")
-SNAPSHOT_TTL_SECONDS = 1200  # 20 minutes
+SNAPSHOT_TTL_OPEN_SECONDS = 60     # Rescan all 500 stocks every 60s during live NSE trading hours
+SNAPSHOT_TTL_CLOSED_SECONDS = 900  # 15 minutes when market is closed
+SNAPSHOT_TTL_SECONDS = SNAPSHOT_TTL_OPEN_SECONDS
 
 _SCAN_LOCK = threading.Lock()
+_RUN_LOCK = threading.Lock()
 _MEMORY_CACHE: Optional[tuple] = None
+_PREV_PRICES: Dict[str, float] = {}
+_LAST_CHANGE_AT: Optional[str] = None
+_LAST_CHANGE_EPOCH: float = 0.0
+_SCAN_SEQ: int = 0
+
+
+def _effective_snapshot_ttl() -> Tuple[int, bool]:
+    try:
+        is_open = bool(get_india_market_status().get("is_open"))
+    except Exception:
+        is_open = False
+    return (SNAPSHOT_TTL_OPEN_SECONDS if is_open else SNAPSHOT_TTL_CLOSED_SECONDS), is_open
+
+
+def get_scan_meta() -> dict:
+    with _SCAN_LOCK:
+        cached = _MEMORY_CACHE[1] if _MEMORY_CACHE else None
+        if not cached:
+            return {"scanSeq": _SCAN_SEQ, "updatedAtShort": None, "updatedAtEpoch": 0.0, "latestPriceTimeIst": None, "pricesChangedCount": 0}
+        return {
+            "scanSeq": cached.get("scanSeq", _SCAN_SEQ),
+            "updatedAtShort": cached.get("updatedAtShort"),
+            "updatedAtEpoch": cached.get("updatedAtEpoch", 0.0),
+            "latestPriceTimeIst": cached.get("latestPriceTimeIst"),
+            "pricesChangedCount": cached.get("pricesChangedCount", 0),
+        }
 
 
 def _safe(v: float, default: float = 0.0, ndigits: int = 2) -> float:
@@ -472,6 +501,9 @@ def _build_stock_item(meta_info: dict, bdata: dict, nifty_r20: float, nifty_r63:
         "capCategory": cap_cat,
         "exchange": "NSE",
         "currentPrice": _safe(cmp_p, 0.0, 2),
+        "priceUpdatedAt": bdata.get("marketTimeIst"),
+        "priceUpdatedEpoch": bdata.get("marketTimeEpoch"),
+        "priceSource": bdata.get("priceSource") or "NSE/Yahoo",
         "changePct": _safe(day_chg, 0.0, 2),
         "ret5dPct": _safe(ret5, 0.0, 2),
         "ret20dPct": _safe(ret20, 0.0, 2),
@@ -688,11 +720,12 @@ def scan_nifty500_all_categories(force_refresh: bool = False) -> dict:
     for ALL categories (Large/Mid/Small Cap, Momentum, Pullback, Swing, Intraday,
     Long-Term Core, Defensive, Avoid, and every NSE Sector!).
     """
-    global _MEMORY_CACHE
+    global _MEMORY_CACHE, _PREV_PRICES, _LAST_CHANGE_AT, _LAST_CHANGE_EPOCH, _SCAN_SEQ
     now = time.time()
+    ttl_sec, is_open = _effective_snapshot_ttl()
 
     with _SCAN_LOCK:
-        if not force_refresh and _MEMORY_CACHE and (now - _MEMORY_CACHE[0]) < SNAPSHOT_TTL_SECONDS:
+        if not force_refresh and _MEMORY_CACHE and (now - _MEMORY_CACHE[0]) < ttl_sec:
             return _MEMORY_CACHE[1]
 
         if not force_refresh and os.path.exists(SNAPSHOT_PATH):
@@ -700,12 +733,30 @@ def scan_nifty500_all_categories(force_refresh: bool = False) -> dict:
                 with gzip.open(SNAPSHOT_PATH, "rt", encoding="utf-8") as f:
                     saved = json.load(f)
                 saved_ts = float(saved.get("ts", 0))
-                if saved.get("payload") and (now - saved_ts) < SNAPSHOT_TTL_SECONDS:
+                if saved.get("payload") and (now - saved_ts) < ttl_sec:
                     _MEMORY_CACHE = (saved_ts, saved["payload"])
                     return saved["payload"]
             except Exception:
                 pass
 
+    # If a background scan is already running and caller didn't force refresh, return cached immediately
+    if not force_refresh and not _RUN_LOCK.acquire(blocking=False):
+        with _SCAN_LOCK:
+            if _MEMORY_CACHE:
+                return _MEMORY_CACHE[1]
+        _RUN_LOCK.acquire()
+    elif force_refresh:
+        _RUN_LOCK.acquire()
+
+    try:
+        return _run_nifty500_scan(ttl_sec, is_open)
+    finally:
+        _RUN_LOCK.release()
+
+
+def _run_nifty500_scan(ttl_sec: int, is_open: bool) -> dict:
+    global _MEMORY_CACHE, _PREV_PRICES, _LAST_CHANGE_AT, _LAST_CHANGE_EPOCH, _SCAN_SEQ
+    now = time.time()
     t0 = time.time()
     n500 = load_nifty500_universe(force_refresh=False)
     vix = fetch_india_vix()
@@ -811,6 +862,7 @@ def scan_nifty500_all_categories(force_refresh: bool = False) -> dict:
                 "shortAnswer": x["shortAnswer"], "rankScore": x["rankScore"],
                 "idealBuy": x["idealBuy"], "target1": x["target1"], "stopLoss": x["stopLoss"],
                 "riskReward": x["riskReward"], "trendLabel": x["trendLabel"],
+                "priceUpdatedAt": x.get("priceUpdatedAt"),
             }
             for x in ranked[:4]
         ]
@@ -875,8 +927,53 @@ def scan_nifty500_all_categories(force_refresh: bool = False) -> dict:
     }
 
     elapsed = round(time.time() - t0, 2)
+    done_epoch = time.time()
+    done_dt = datetime.now(IST)
+    updated_at_full = done_dt.strftime("%d %b %Y, %H:%M:%S IST")
+    updated_at_short = done_dt.strftime("%H:%M:%S IST")
+
+    # Compute how many NIFTY 500 stocks actually moved since the previous scan
+    prices_changed = 0
+    latest_px_epoch = 0
+    latest_px_ist = None
+    cur_prices: Dict[str, float] = {}
+    for x in items:
+        sym = x["symbol"]
+        px = float(x.get("currentPrice") or 0.0)
+        if px > 0:
+            cur_prices[sym] = px
+            prev_px = _PREV_PRICES.get(sym)
+            if prev_px is not None and abs(px - prev_px) > 1e-6:
+                prices_changed += 1
+        ep = x.get("priceUpdatedEpoch")
+        if ep and int(ep) > latest_px_epoch:
+            latest_px_epoch = int(ep)
+            latest_px_ist = x.get("priceUpdatedAt")
+
+    with _SCAN_LOCK:
+        is_first_scan = not _PREV_PRICES
+        _PREV_PRICES = cur_prices
+        _SCAN_SEQ += 1
+        cur_seq = _SCAN_SEQ
+        if prices_changed > 0 or is_first_scan or not _LAST_CHANGE_AT:
+            _LAST_CHANGE_AT = updated_at_short
+            _LAST_CHANGE_EPOCH = done_epoch
+        last_chg_at = _LAST_CHANGE_AT
+        last_chg_epoch = _LAST_CHANGE_EPOCH
+
     payload = {
-        "updatedAt": datetime.now(IST).strftime("%d %b %Y, %H:%M:%S IST"),
+        "updatedAt": updated_at_full,
+        "updatedAtShort": updated_at_short,
+        "updatedAtEpoch": done_epoch,
+        "latestPriceTimeIst": latest_px_ist or updated_at_short,
+        "latestPriceTimeEpoch": latest_px_epoch or int(done_epoch),
+        "scanSeq": cur_seq,
+        "scanIntervalSec": ttl_sec,
+        "nextScanEpoch": done_epoch + ttl_sec,
+        "marketIsOpen": is_open,
+        "pricesChangedCount": prices_changed,
+        "lastPriceChangeAt": last_chg_at,
+        "lastPriceChangeEpoch": last_chg_epoch,
         "scanDurationSec": elapsed,
         "universeSource": get_nifty500_source(),
         "totalUniverse": len(n500),
@@ -900,10 +997,10 @@ def scan_nifty500_all_categories(force_refresh: bool = False) -> dict:
     try:
         os.makedirs(os.path.dirname(SNAPSHOT_PATH), exist_ok=True)
         with gzip.open(SNAPSHOT_PATH, "wt", encoding="utf-8") as f:
-            json.dump({"ts": now, "payload": payload}, f, separators=(",", ":"))
+            json.dump({"ts": done_epoch, "payload": payload}, f, separators=(",", ":"))
     except Exception:
         pass
 
     with _SCAN_LOCK:
-        _MEMORY_CACHE = (now, payload)
+        _MEMORY_CACHE = (done_epoch, payload)
     return payload

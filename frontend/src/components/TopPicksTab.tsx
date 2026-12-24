@@ -148,24 +148,55 @@ export const TopPicksTab: React.FC<Props> = ({ onSelectStockChart, onAskAdvisor,
   const [signalFilter, setSignalFilter] = useState('ALL');
   const [sortBy, setSortBy] = useState<'rankScore' | 'changePct' | 'ret20dPct' | 'ret63dPct' | 'rsi14' | 'riskReward' | 'momentumScore' | 'pullbackScore'>('rankScore');
   const [page, setPage] = useState(1);
+  const [nowSec, setNowSec] = useState<number>(() => Math.floor(Date.now() / 1000));
+  const [justUpdated, setJustUpdated] = useState(false);
+  const lastScanEpochRef = React.useRef<number>(0);
   const PAGE_SIZE = 40;
 
-  const load = (refresh = false) => {
-    if (refresh) setRefreshing(true);
-    else setLoading(true);
-    setError('');
+  const applyData = (res: TopPicksResponse, silent = false) => {
+    const ep = Number(res.updatedAtEpoch || 0);
+    if (silent && ep > 0 && ep === lastScanEpochRef.current) return;
+    const isFreshUpdate = lastScanEpochRef.current > 0 && ep > lastScanEpochRef.current;
+    if (ep > 0) lastScanEpochRef.current = ep;
+    setData(res);
+    if (isFreshUpdate) {
+      setJustUpdated(true);
+      setTimeout(() => setJustUpdated(false), 3000);
+    }
+  };
+
+  const load = (refresh = false, silent = false) => {
+    if (!silent) {
+      if (refresh) setRefreshing(true);
+      else setLoading(true);
+      setError('');
+    }
     api
       .topPicks(6, refresh)
-      .then(setData)
-      .catch((e) => setError(e?.response?.data?.detail || e.message || 'Failed to scan NIFTY 500 market'))
+      .then((res) => applyData(res, silent))
+      .catch((e) => {
+        if (!silent) {
+          setError(e?.response?.data?.detail || e.message || 'Failed to scan NIFTY 500 market');
+        }
+      })
       .finally(() => {
-        setLoading(false);
-        setRefreshing(false);
+        if (!silent) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       });
   };
 
   useEffect(() => {
-    load(false);
+    load(false, false);
+    const tickId = setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 1000);
+    // Silently pick up backend background 60s NIFTY 500 rescans automatically
+    const pollId = setInterval(() => load(false, true), 20000);
+    return () => {
+      clearInterval(tickId);
+      clearInterval(pollId);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -328,16 +359,55 @@ export const TopPicksTab: React.FC<Props> = ({ onSelectStockChart, onAskAdvisor,
             )}
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
-            {data && <span className="text-[10px] text-slate-500 hidden xl:inline">Updated {data.updatedAt}</span>}
+          <div className="flex flex-col sm:flex-row xl:flex-col items-start sm:items-center xl:items-end gap-2 shrink-0">
             <button
-              onClick={() => load(true)}
+              onClick={() => load(true, false)}
               disabled={refreshing || loading}
               className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-60 text-slate-950 font-bold text-xs cursor-pointer transition"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
               {refreshing ? 'Scanning 500…' : 'Rescan Nifty 500'}
             </button>
+            {data && (() => {
+              const scanAge = data.updatedAtEpoch ? Math.max(0, nowSec - Math.floor(data.updatedAtEpoch)) : -1;
+              const ageStr = scanAge < 0 ? '' : scanAge >= 60 ? `${Math.floor(scanAge / 60)}m ${scanAge % 60}s ago` : `${scanAge}s ago`;
+              const nextSec = data.nextScanEpoch ? Math.max(0, Math.ceil(data.nextScanEpoch - nowSec)) : -1;
+              const nextStr =
+                !data.marketIsOpen && data.scanIntervalSec && data.scanIntervalSec >= 300
+                  ? 'Auto: 15m (closed)'
+                  : nextSec > 0
+                    ? `Next auto-scan: ${nextSec}s`
+                    : 'Auto-scan pending…';
+              const pxTime = data.latestPriceTimeIst || data.updatedAtShort || data.updatedAt;
+              return (
+                <div
+                  className={`flex flex-wrap xl:justify-end items-center gap-x-2 gap-y-1 px-2.5 py-1.5 rounded-xl border text-[10px] font-mono transition-colors duration-500 ${
+                    justUpdated
+                      ? 'border-emerald-400/75 bg-emerald-500/20 text-emerald-200'
+                      : 'border-slate-700/80 bg-slate-950/70 text-slate-300'
+                  }`}
+                  title={`Full scan completed: ${data.updatedAt} • Latest exchange price: ${pxTime} • Auto-rescan every ${data.scanIntervalSec || 60}s`}
+                >
+                  <span className="inline-flex items-center gap-1 text-emerald-300 font-semibold">
+                    <Clock className="w-3 h-3 shrink-0" />
+                    Prices: {pxTime}
+                  </span>
+                  <span className="text-slate-500">·</span>
+                  <span>
+                    Scanned: <b className="text-white">{data.updatedAtShort || data.updatedAt}</b>
+                    {ageStr ? <span className="text-slate-400"> ({ageStr})</span> : null}
+                  </span>
+                  {typeof data.pricesChangedCount === 'number' && data.pricesChangedCount > 0 && (
+                    <>
+                      <span className="text-slate-500">·</span>
+                      <span className="text-sky-300 font-semibold">{data.pricesChangedCount} moved</span>
+                    </>
+                  )}
+                  <span className="text-slate-500">·</span>
+                  <span className={data.marketIsOpen ? 'text-sky-300' : 'text-slate-400'}>{nextStr}</span>
+                </div>
+              );
+            })()}
           </div>
         </div>
 
@@ -523,6 +593,9 @@ export const TopPicksTab: React.FC<Props> = ({ onSelectStockChart, onAskAdvisor,
                           <p className={`text-[10px] font-bold ${tp.shortAnswer === 'YES' ? 'text-emerald-300' : tp.shortAnswer === 'NO' ? 'text-rose-300' : 'text-amber-300'}`}>
                             {tp.shortAnswer} · 1M {formatPct(tp.ret20dPct, 1)}
                           </p>
+                          {tp.priceUpdatedAt && (
+                            <p className="text-[9px] text-slate-500">{tp.priceUpdatedAt.replace(' IST', '')}</p>
+                          )}
                         </div>
                       </button>
                     ))}
@@ -577,6 +650,15 @@ export const TopPicksTab: React.FC<Props> = ({ onSelectStockChart, onAskAdvisor,
                           <p className="text-[10px] font-mono text-sky-300">
                             {catScore.label}: <strong>{catScore.val ?? '—'}</strong>
                           </p>
+                          {(p.priceUpdatedAt || data.updatedAtShort) && (
+                            <p
+                              className="text-[9px] font-mono text-slate-400 inline-flex items-center justify-end gap-1 mt-0.5"
+                              title={`Price updated: ${p.priceUpdatedAt || data.updatedAt} • Source: ${p.priceSource || 'NSE/Yahoo'}`}
+                            >
+                              <Clock className="w-2.5 h-2.5 text-emerald-400/80" />
+                              {p.priceUpdatedAt || data.updatedAtShort}
+                            </p>
+                          )}
                         </div>
                       </div>
 
@@ -833,7 +915,7 @@ export const TopPicksTab: React.FC<Props> = ({ onSelectStockChart, onAskAdvisor,
                   <tr>
                     <th className="text-left px-4 py-2.5">Rank / Stock</th>
                     <th className="text-left px-2 py-2.5">Cap / Trend</th>
-                    <th className="text-right px-2.5 py-2.5">CMP (1D)</th>
+                    <th className="text-right px-2.5 py-2.5">CMP (1D / Time)</th>
                     <th className="text-right px-2.5 py-2.5">1M / 3M</th>
                     <th className="text-right px-2.5 py-2.5">Buy Zone</th>
                     <th className="text-right px-2.5 py-2.5">Target 1</th>
@@ -871,6 +953,14 @@ export const TopPicksTab: React.FC<Props> = ({ onSelectStockChart, onAskAdvisor,
                       <td className="px-2.5 py-2.5 text-right font-mono tabular-nums">
                         <div className="text-white">{formatINR(s.currentPrice)}</div>
                         <div className={`text-[10px] ${toneClass(s.changePct)}`}>{formatPct(s.changePct)}</div>
+                        {s.priceUpdatedAt && (
+                          <div
+                            className="text-[9px] text-slate-500"
+                            title={`Price updated: ${s.priceUpdatedAt} • Source: ${s.priceSource || 'NSE/Yahoo'}`}
+                          >
+                            {s.priceUpdatedAt.replace(' IST', '')}
+                          </div>
+                        )}
                       </td>
                       <td className="px-2.5 py-2.5 text-right font-mono tabular-nums text-[10px]">
                         <div className={toneClass(s.ret20dPct ?? 0)}>{formatPct(s.ret20dPct ?? 0, 1)}</div>

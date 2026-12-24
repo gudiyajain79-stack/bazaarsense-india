@@ -357,6 +357,13 @@ def fetch_closes_batch(symbols: List[str], range_str: str = "1y", chunk_size: in
                     prev = valid_c[-2]
                 elif prev <= 0:
                     prev = reg
+                mkt_ts = meta.get("regularMarketTime")
+                mkt_epoch = int(mkt_ts) if mkt_ts else None
+                mkt_ist = (
+                    datetime.fromtimestamp(mkt_epoch, tz=IST).strftime("%H:%M:%S IST")
+                    if mkt_epoch
+                    else None
+                )
                 chunk_out[sym] = {
                     "symbol": sym,
                     "times": valid_t,
@@ -367,22 +374,42 @@ def fetch_closes_batch(symbols: List[str], range_str: str = "1y", chunk_size: in
                     "volume": int(meta.get("regularMarketVolume") or 0),
                     "fiftyTwoWeekHigh": round(float(meta.get("fiftyTwoWeekHigh") or max(valid_c)), 2),
                     "fiftyTwoWeekLow": round(float(meta.get("fiftyTwoWeekLow") or min(valid_c)), 2),
+                    "marketTimeEpoch": mkt_epoch,
+                    "marketTimeIst": mkt_ist,
+                    "priceSource": "BSE/Yahoo" if sym == "^BSESN" else "NSE/Yahoo",
                 }
         return chunk_out
 
     if len(chunks) <= 2:
         for ch in chunks:
             out.update(_fetch_chunk(ch))
-        return out
+    else:
+        workers = max(1, min(max_workers, len(chunks)))
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            futs = [ex.submit(_fetch_chunk, ch) for ch in chunks]
+            for fut in as_completed(futs):
+                try:
+                    out.update(fut.result())
+                except Exception:
+                    continue
 
-    workers = max(1, min(max_workers, len(chunks)))
-    with ThreadPoolExecutor(max_workers=workers) as ex:
-        futs = [ex.submit(_fetch_chunk, ch) for ch in chunks]
-        for fut in as_completed(futs):
-            try:
-                out.update(fut.result())
-            except Exception:
-                continue
+    # Overlay live ICICI Direct Breeze ticks on matching symbols when connected
+    try:
+        from .breeze_service import get_live_tick, is_breeze_live
+        if is_breeze_live():
+            for sym, entry in out.items():
+                tick = get_live_tick(sym)
+                if tick and float(tick.get("price") or 0) > 0:
+                    entry["price"] = round(float(tick["price"]), 2)
+                    if float(tick.get("previousClose") or 0) > 0:
+                        entry["prevClose"] = round(float(tick["previousClose"]), 2)
+                    entry["marketTimeIst"] = tick.get("lastChangedAt") or tick.get("ltt") or entry.get("marketTimeIst")
+                    if tick.get("ts"):
+                        entry["marketTimeEpoch"] = int(float(tick["ts"]))
+                    entry["priceSource"] = "Breeze Live"
+    except Exception:
+        pass
+
     return out
 
 

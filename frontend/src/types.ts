@@ -437,6 +437,7 @@ export interface SectorTopPick {
   stopLoss: number;
   riskReward: number;
   trendLabel: string;
+  priceUpdatedAt?: string | null;
 }
 
 export interface SectorSummaryItem {
@@ -467,6 +468,9 @@ export interface PickItem {
   capCategory?: string;
   exchange: string;
   currentPrice: number;
+  priceUpdatedAt?: string | null;
+  priceUpdatedEpoch?: number | null;
+  priceSource?: string;
   changePct: number;
   ret5dPct?: number;
   ret20dPct?: number;
@@ -549,6 +553,17 @@ export interface Nifty500Categories {
 
 export interface TopPicksResponse {
   updatedAt: string;
+  updatedAtShort?: string | null;
+  updatedAtEpoch?: number;
+  latestPriceTimeIst?: string | null;
+  latestPriceTimeEpoch?: number;
+  scanSeq?: number;
+  scanIntervalSec?: number;
+  nextScanEpoch?: number;
+  marketIsOpen?: boolean;
+  pricesChangedCount?: number;
+  lastPriceChangeAt?: string | null;
+  lastPriceChangeEpoch?: number;
   scanDurationSec?: number;
   indiaVix: number;
   universeSource?: string;
